@@ -520,6 +520,30 @@ function fmtTime(sec,full){
 }
 function fmtDateQQ(sec){if(!sec)return "";const d=new Date(Number(sec)*1000),p=n=>String(n).padStart(2,"0");
   return d.getFullYear()+"-"+p(d.getMonth()+1)+"-"+p(d.getDate())+" "+p(d.getHours())+":"+p(d.getMinutes())+":"+p(d.getSeconds());}
+/* 读文本文件：优先 UTF-8；若出现较多替换字符（乱码），再按 GBK 重读一次。
+   国内不少 log / txt 是 Windows ANSI(GBK) 存的，直接按 UTF-8 读会整篇乱码。 */
+function readLogFile(f){
+  return new Promise((resolve,reject)=>{
+    const rd=new FileReader();
+    rd.onload=()=>{
+      const t=String(rd.result||"");
+      const bad=(t.match(/\uFFFD/g)||[]).length;
+      if(bad&&bad/Math.max(1,t.length)>0.002){
+        try{
+          const r2=new FileReader();
+          r2.onload=()=>resolve(String(r2.result||t));
+          r2.onerror=()=>resolve(t);
+          r2.readAsText(f,"gbk");
+          return;
+        }catch(e){}
+      }
+      resolve(t);
+    };
+    rd.onerror=()=>reject(new Error("浏览器读取失败"));
+    rd.readAsText(f,"utf-8");
+  });
+}
+function setImportLog(html){const b=$("#importLog");if(b)b.innerHTML=html}
 function download(name,content,mime){
   const blob = content instanceof Blob ? content : new Blob(["\ufeff"+content],{type:mime||"text/plain;charset=utf-8"});
   const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();
@@ -1905,17 +1929,21 @@ PANELS.volumes=()=>'<h3>分页 / 素材页</h3><p class="sub">顶部是一排「
   '<div class="sec"><div class="sec-t">怎么挑选</div>'+
   '<div class="hint" style="line-height:1.8">点顶部标签（或上面的「查看 / 挑选」）切到某一分页后，<b>右边主预览区就是这一页的完整 log</b>：直接点行勾选；或用「起始选择」设起点 +「结尾选择」收尾框出一段，<b>接着往下还能再框下一段，多段会累加</b>；选好点预览区顶部的「确定」或右下角浮动按钮，就会自动回主页让你选插入位置。<br>切页和勾选都会自动保存，<b>刷新页面后仍停在这一页、已选的行也还在</b>，不用再点「查看」。</div></div>';
 function renderPanel(){
-  /* 素材页面板里三个输入框在每次重绘后原样恢复，免得勾选一行就把粘贴的内容清空 */
-  const keep=S.tab==="volumes"?{
-    n:$("#volName")?$("#volName").value:"", t:$("#volText")?$("#volText").value:"", l:$("#volLink")?$("#volLink").value:""
-  }:null;
+  /* 各面板输入框在重绘后原样恢复，免得一次刷新就把粘贴 / 读入的内容清空
+     （导入面板尤其重要：上传文件读入后会 refresh，不保留等于白读） */
+  const keep={};
+  if(S.tab==="volumes"){
+    keep.volName=$("#volName")?$("#volName").value:"";
+    keep.volText=$("#volText")?$("#volText").value:"";
+    keep.volLink=$("#volLink")?$("#volLink").value:"";
+  }
+  if(S.tab==="import"){
+    keep.pasteText=$("#pasteText")?$("#pasteText").value:"";
+    keep.linkInput=$("#linkInput")?$("#linkInput").value:"";
+  }
   const f=PANELS[S.tab]||PANELS.import;
   $("#panels").innerHTML='<div class="panel">'+f()+'</div>';
-  if(keep){
-    if($("#volName"))$("#volName").value=keep.n;
-    if($("#volText"))$("#volText").value=keep.t;
-    if($("#volLink"))$("#volLink").value=keep.l;
-  }
+  Object.keys(keep).forEach(id=>{const el=document.getElementById(id);if(el)el.value=keep[id]});
 }
 
 /* ===================== 错别字引擎 ===================== */
@@ -3269,19 +3297,71 @@ document.addEventListener("click",e=>{
   const fn=ACT[el.dataset.act];if(fn){e.preventDefault();fn(el,e)}
 });
 document.addEventListener("change",e=>{
-  const el=e.target.closest("[data-chg]");if(!el)return;
+  const t=e.target;if(!t)return;
+  /* ⚠️ 四个文件 input 都【没有】data-chg，必须先在这里拦下来。
+     之前写成 closest("[data-chg]") 再 if(!el)return，导致选完文件立刻 return，
+     页面毫无反应（导入 / 素材页 / 插图 / 载入工程四条上传链路一起失效）。 */
+  if(t.tagName==="INPUT"&&t.type==="file"){
+    const fs=t.files,f=fs&&fs[0];
+    if(t.id==="fileInput"){
+      t.value="";   /* 清空 value，选错可立刻重选同一个文件 */
+      if(!f)return;
+      readLogFile(f).then(txt=>{
+        const pt=$("#pasteText");if(pt)pt.value=txt;
+        let items=null,err=null;
+        try{items=parseByFormat(txt,S.importFormat)}catch(ex){err=ex}
+        if(items&&items.length){
+          addItems(items,S.importMode,f.name);
+          setImportLog('已从「'+esc(f.name)+'」导入 <b>'+items.length+'</b> 条。想重来可点右上角「撤回」，或改「识别格式」后再点「解析并导入」。');
+          toast("已导入「"+f.name+"」共 "+items.length+" 条","ok");
+        }else{
+          setImportLog('已读入「'+esc(f.name)+'」（'+txt.length+' 字符），但没自动认出格式'+(err?'：'+esc(err.message):'')+'。内容已填进下方文本框，请选好「识别格式」后点「解析并导入」。');
+          toast("已读入文件，但没认出格式，请手动确认","err");
+          if(pt){try{pt.scrollIntoView({block:"center"})}catch(e){}}
+        }
+      }).catch(()=>{setImportLog('<span style="color:var(--red)">读取「'+esc(f.name)+'」失败，请换个文件或检查编码。</span>');toast("读取文件失败","err")});
+      return;
+    }
+    if(t.id==="volFile"){
+      t.value="";
+      if(!f)return;
+      readLogFile(f).then(txt=>{
+        const vt=$("#volText");if(vt)vt.value=txt;
+        const nm=$("#volName");if(nm&&!nm.value.trim()){const dot=f.name.lastIndexOf(".");nm.value=dot>0?f.name.slice(0,dot):f.name}
+        let items=null,err=null;
+        try{items=parseByFormat(txt,S.importFormat)}catch(ex){err=ex}
+        if(items&&items.length){
+          addVolume(items,(nm&&nm.value.trim())||f.name.replace(/\.[^.]+$/,""));
+        }else{
+          toast("已读入「"+f.name+"」，但没认出格式"+(err?"："+err.message:"")+"；请确认后点「用文本添加」","err");
+          if(vt){try{vt.scrollIntoView({block:"center"})}catch(e){}}
+        }
+      }).catch(()=>toast("读取文件失败","err"));
+      return;
+    }
+    if(t.id==="imgFile"){
+      const arr=Array.from(fs||[]);
+      if(!arr.length){t.value="";return}
+      const cat=$("#imgCat")?$("#imgCat").value:"",pos=$("#imgPos")?$("#imgPos").value:"end";
+      let done=0;
+      arr.forEach(file=>{
+        const rd=new FileReader();
+        const finish=()=>{done++;if(done===arr.length){refresh(true);t.value="";toast("已插入 "+done+" 张图片","ok")}};
+        rd.onload=()=>{
+          const it=makeItem({n:S.categories.find(c=>"cat:"+c.id===cat)?.name||"图片",message:"",cat:cat||"",role:"",
+            html:'<img class="log-img" src="'+rd.result+'" alt="'+esc(file.name)+'">'});
+          insertAt(it,pos);finish();
+        };
+        rd.onerror=finish;
+        rd.readAsDataURL(file);
+      });
+      return;
+    }
+    if(t.id==="projFile"){t.value="";if(f)importProjectFile(f);return}
+    return;
+  }
+  const el=t.closest?t.closest("[data-chg]"):null;if(!el)return;
   const fn=CHG[el.dataset.chg];if(fn)fn(el,e);
-  if(el.id==="fileInput"){const f=el.files&&el.files[0];if(f){const rd=new FileReader();rd.onload=()=>{$("#pasteText").value=rd.result;toast("文件已读入，点「解析并导入」")};rd.readAsText(f)}}
-  if(el.id==="volFile"){const f=el.files&&el.files[0];if(f){const rd=new FileReader();rd.onload=()=>{$("#volText").value=rd.result;const nm=$("#volName");if(nm&&!nm.value.trim()){const dot=f.name.lastIndexOf(".");nm.value=dot>0?f.name.slice(0,dot):f.name}toast("文件已读入，名字已自动取文件名，点「用文本添加」")};rd.readAsText(f)}}
-  if(el.id==="imgFile"){const fs=el.files;if(fs&&fs.length){
-    const cat=$("#imgCat")?$("#imgCat").value:"",pos=$("#imgPos")?$("#imgPos").value:"end";
-    let done=0;Array.from(fs).forEach(f=>{const rd=new FileReader();rd.onload=()=>{
-      const it=makeItem({n:S.categories.find(c=>"cat:"+c.id===cat)?.name||"图片",message:"",cat:cat||"",role:"",
-        html:'<img class="log-img" src="'+rd.result+'" alt="'+esc(f.name)+'">'});
-      insertAt(it,pos);done++;if(done===fs.length){refresh(true);toast("已插入 "+done+" 张图片","ok")}
-    };rd.readAsDataURL(f)});
-  }}
-  if(el.id==="projFile"){const f=el.files&&el.files[0];if(f)importProjectFile(f)}
 });
 document.addEventListener("input",e=>{
   const el=e.target.closest("[data-chg]");if(!el)return;
