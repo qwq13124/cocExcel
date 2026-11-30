@@ -470,7 +470,7 @@ const INSERT_STYLES = {
 };
 
 const IMPORT_FORMATS = [
-  ["auto","自动识别"],["named","名字：正文（通用）"],["sealdice","海豹 JSON（items）"],["qq","QQ 导出格式"],["colorizer","染色器导出格式"],
+  ["auto","自动识别"],["named","名字：正文（通用）"],["sealdice","海豹 JSON（items）"],["qq","QQ 导出格式 / 旧版消息管理器 TXT"],["colorizer","染色器导出格式"],
   ["sealedit","海豹编辑器格式"],["diceedit","Dice! 编辑器格式"],["sinanya","SinaNya 格式"],
   ["fvtt","FVTT 日志格式"],["dyed","已染色日志格式"],["plain","纯文本（每行一条）"]
 ];
@@ -767,6 +767,16 @@ function parseAutoBest(t){
       }
     }catch(e){}
   }
+  /* 旧版 QQ 消息管理器 TXT 的头部是「消息分组:xxx / 消息对象:xxx」，
+     通用「名字：正文」解析器会把这两行当成说话人，把后面整篇 log 吞成正文，
+     正文覆盖率虚高、得分压过 qq，导致人名变成元数据词、角色分类全失效。
+     这里按「头部特征 + 时间戳行」直接锁定 qq，不参与打分竞争；
+     与上面 JSON 优先同理，只作用于 auto，用户显式选别的格式不受影响。 */
+  if(/(?:^|\n)\s*(?:消息记录\s*\(|消息分组\s*[:：]|消息对象\s*[:：])/.test(t)
+     &&/^\d{4}[-\/]\d{1,2}[-\/]\d{1,2}\s+\d{1,2}:\d{2}/m.test(t)){
+    let qi=null;try{qi=parseByFormat(t,"qq",true)}catch(e){}
+    if(qi&&qi.length)return {items:qi,id:"qq",fallback:false,score:999};
+  }
   /* 大文件：只在开头抽样打分，选中的格式再跑全文。
      否则 9 个解析器各扫一遍整篇，几 MB 的 log 会明显卡顿。 */
   const sample=String(t||"").length>20000?String(t||"").slice(0,20000):String(t||"");
@@ -803,15 +813,45 @@ function parseByFormat(text,fmt,noFallback){
   if(fmt==="sealdice"||(fmt==="auto"&&/^\s*\{[\s\S]*"items"\s*:/.test(t))){
     try{const o=JSON.parse(t);if(o.items)return normalizeSealItems(o)}catch(e){}
   }
-  if(fmt==="qq"||(fmt==="auto"&&/^\d{4}-\d{2}-\d{2}\s+\d{1,2}:\d{1,2}:\d{1,2}\s+.+[\(<]/m.test(t))){
-    const re=/^(\d{4}-\d{2}-\d{2}\s+\d{1,2}:\d{1,2}:\d{1,2})\s+(.+?)(?:\(([^)]+)\)|<([^>]+)>)\s*$/gm;
-    let m,cur=null,start=0,head="";
-    while((m=re.exec(t))){
-      if(cur){cur.m=t.slice(start,m.index).replace(/^\n+/,"")}else{head=t.slice(0,m.index)}
-      cur={n:m[2].trim(),u:(m[3]||m[4]||""),t:Math.floor(new Date(m[1].replace(/-/g,"/")).getTime()/1000),m:"",d:false};
-      out.push(mk(cur));start=re.lastIndex;
+  if(fmt==="qq"||(fmt==="auto"&&/^\d{4}[-\/]\d{1,2}[-\/]\d{1,2}\s+\d{1,2}:\d{1,2}/m.test(t))){
+    /* 旧版 QQ 消息管理器导出的 TXT（实测过的真实形态）：
+       - 头部：消息记录(…) / ==== 分隔线 / 消息分组: / 消息对象:
+       - 形态 A 一行一条：2011-03-09 9:46:08 任(476276162) 好的,看见了
+       - 形态 B 名字独占一行、正文在下一行或多行：2010-01-06 16:57:28 Victor.Woo / 下一行正文
+       - 名字可能带 (QQ号) / <邮箱>，也可能什么都不带；小时可以是单位数
+       ⚠️ 旧版 out.push(mk(cur)) 存的是快照，之后改 cur.m 不会影响已 push 的对象，
+          导致除最后一条外正文全空（用户反馈「仅剩名字、所有文本缺失」的根因）。
+          这里改成存 cur 引用，收尾后统一 rows.map(mk)。 */
+    const rows=[];let cur=null;
+    const tsRe=/^(\d{4}[-\/]\d{1,2}[-\/]\d{1,2})\s+(\d{1,2}:\d{2}(?::\d{2})?)\s+(.+)$/;
+    const metaRe=/^\s*(?:消息记录|消息分组|消息对象|此消息记录|导出时间|导出日期|导出人)/;
+    const isSep=ln=>/^\s*[=~*_]{6,}\s*$/.test(ln);
+    const flush=()=>{
+      if(!cur)return;
+      cur.m=String(cur.m||"").replace(/^\n+/,"").replace(/\n+$/,"");
+      rows.push(cur);cur=null;
+    };
+    for(const ln of t.split("\n")){
+      if(metaRe.test(ln)||isSep(ln))continue;
+      const m=tsRe.exec(ln);
+      if(m){
+        flush();
+        const rest=m[3],d=new Date(String(m[1]).replace(/[\/-]/g,"/")+" "+m[2]);
+        const ts=isNaN(d.getTime())?0:Math.floor(d.getTime()/1000);
+        let n="",u="",inline="";
+        const bm=/^(.+?)\s*(?:\(([^)]+)\)|<([^>]+)>)\s*(.*)$/.exec(rest);
+        if(bm){n=bm[1].trim();u=bm[2]||bm[3]||"";inline=bm[4]||""}
+        else{
+          const sp=/^(\S+)\s+(.+)$/.exec(rest);
+          if(sp&&sp[1].length<=12&&!/[，。！？、：；""''（）]/.test(sp[1])){n=sp[1];inline=sp[2]}
+          else{n=rest.trim();inline=""}   /* 单个 token = 名字独占一行，正文在后续行 */
+        }
+        cur={n:n||"?",u,t:ts,m:inline,d:false};
+      }else if(cur){cur.m+="\n"+ln}
+      else if(ln.trim()){rows.push({n:"旁白",u:"",t:0,m:ln,d:false})}
     }
-    if(cur){cur.m=t.slice(start).replace(/^\n+/,"");out[out.length-1]=mk(cur)}
+    flush();
+    out.push(...rows.map(mk));
     if(out.length)return out;
   }
   if(fmt==="colorizer"||(fmt==="auto"&&/^(\d{4}\/\d{2}\/\d{2}\s)?\d{2}:\d{2}:\d{2}?<.+?>:/m.test(t))){
@@ -852,13 +892,14 @@ function parseByFormat(text,fmt,noFallback){
   }
   if(fmt==="sealedit"||fmt==="diceedit"||(fmt==="auto"&&/^.+\s+\d{1,2}:\d{1,2}:\d{2}\s*(#\d+)?\s*$/m.test(t))){
     const re=/^([^(<\n]+?)(?:\(([^)\n]+)\)|<[^>\n]+>)?\s+(?:(\d{4}-\d{1,2}-\d{1,2})\s+)?(\d{1,2}:\d{1,2}:\d{2})(?:\s+#\d+)?\s*$/gm;
-    let m,cur=null,start=0;
+    const rows=[];let m,cur=null,start=0;
     while((m=re.exec(t))){
-      if(cur){cur.m=t.slice(start,m.index).replace(/^\n/,"")}else{}
+      if(cur)cur.m=t.slice(start,m.index).replace(/^\n/,"");
       cur={n:m[1].trim(),u:m[2]||"",t:Math.floor(new Date(((m[3]||new Date().toLocaleDateString("zh-CN")).replace(/-/g,"/"))+" "+m[4]).getTime()/1000),m:"",d:false};
-      out.push(mk(cur));start=re.lastIndex;
+      rows.push(cur);start=re.lastIndex;
     }
-    if(cur){cur.m=t.slice(start).replace(/^\n/,"");out[out.length-1]=mk(cur)}
+    if(cur)cur.m=t.slice(start).replace(/^\n/,"");
+    out.push(...rows.map(mk));
     if(out.length)return out;
   }
   /* 通用「名字：正文」：从网页 / Word / 编辑器复制出来的 log 常是这个形态，
@@ -866,7 +907,9 @@ function parseByFormat(text,fmt,noFallback){
   if(fmt==="named"){
     let cur=null;
     const re=/^\s*(?:\[?(\d{4}[-\/]\d{1,2}[-\/]\d{1,2}[ T]\d{1,2}:\d{2}(?::\d{2})?)\]?\s*)?([^\s:：\[\]<>{}]{1,24})\s*[:：]\s*(.*)$/;
+    const metaLine=/^\s*(?:消息记录\s*[(:：]|消息分组\s*[:：]|消息对象\s*[:：]|导出时间\s*[:：]|导出日期\s*[:：]|[=~*_]{6,})/;
     for(const ln of t.split("\n")){
+      if(metaLine.test(ln))continue;
       const m=re.exec(ln);
       if(m){
         if(cur)out.push(mk(cur));
