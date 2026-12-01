@@ -170,6 +170,20 @@ input[type=file]{display:none}
 .line .catbadge{font-size:9.5px;padding:1px 5px;border-radius:4px;color:#fff;white-space:nowrap}
 .line.bubble{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:9px 13px;margin-bottom:7px}
 .line.divider{border-bottom:1px dashed var(--line);padding-bottom:11px;margin-bottom:9px}
+/* 剧本格式：名字独占一行、正文另起一行。之前只给 .nm 设 display:block，
+   但 .line 是 flex、.meta 与 .msg 并排，名字根本不会换行 —— 必须整行改 block。 */
+.line.name-block{display:block}
+.line.name-block .meta{display:block;width:auto;margin-bottom:1px}
+.line.name-block .msg{display:block;margin-left:0}
+.line.name-block .rowtools{position:absolute;right:6px;top:4px;opacity:0}
+.line.name-block:hover .rowtools{opacity:1}
+/* 名字｜正文 分栏竖线（名字列定宽，正文列左边一条线） */
+.line.name-split .meta{flex:0 0 var(--name-w,10em);width:var(--name-w,10em);flex-wrap:wrap;align-content:flex-start;gap:1px 5px}
+.line.name-split .meta .nm{max-width:100%}
+.line.name-split .msg{flex:1;min-width:0;border-left:1px solid var(--line);padding-left:18px}
+.line.split-solid .msg{border-left-color:var(--ink2)}
+.line.split-brand .msg{border-left:2px solid var(--brand)}
+.preset-sep{grid-column:1/-1;border-top:1px dashed var(--line);margin:5px 0 2px;padding-top:7px;font-size:10px;color:var(--muted);letter-spacing:.4px}
 .line.dice-hl .d100{background:var(--amber-soft);color:var(--amber);padding:0 3px;border-radius:3px;font-weight:700}
 .line .ck{width:15px;height:15px;accent-color:var(--brand);margin-top:4px;flex:0 0 15px}
 
@@ -435,6 +449,7 @@ const RULE_DEFS = [
   {k:"borderLeft",label:"左侧竖线",type:"select",opts:[["","无"],["3px solid #5165e8","主色"],["3px solid #e05252","红"],["3px solid #2e9e6b","绿"],["3px solid #e2a33c","橙"],["3px solid #b7bfd4","灰"]]},
   {k:"bubble",label:"气泡样式",type:"toggle"},
   {k:"divider",label:"行间分割线",type:"toggle"},
+  {k:"nameSplit",label:"名字｜正文 分栏竖线",type:"select",opts:[["","无"],["line","细线（主题色）"],["solid","实线（深色）"],["brand","主色粗线"]]},
   {k:"spaceAfter",label:"段后间距",type:"select",opts:[["","默认"],["6px","6px"],["12px","12px"],["20px","20px"],["30px","30px"]]},
   {k:"hideTime",label:"隐藏时间",type:"toggle"},
   {k:"hideUid",label:"隐藏账号",type:"toggle"},
@@ -448,21 +463,24 @@ const TARGETS = [
 const PALETTE = ["#5165e8","#e8785b","#2e9e6b","#c264c9","#d99a2b","#3aa6c2","#dc6a8e","#7a8a4f","#8d6ee0","#c0533f"];
 
 const PRESETS = [
+  /* 常用的 4 个放最前，下面一条分割线之后才是其余（用户指定顺序） */
+  {id:"p13",name:"场外隐藏",desc:"场外淡到几乎不可见",rules:[{t:"ooc",k:"opacity",v:"0.38"},{t:"ooc",k:"fontSize",v:"9pt"},{t:"ooc",k:"align",v:"right"}]},
+  {id:"p10",name:"场外右对齐",desc:"名字和场外内容一起靠右、名字斜体",rules:[{t:"ooc",k:"rowAlign",v:"right"},{t:"ooc",k:"textItalic",v:"1"},{t:"ooc",k:"nameItalic",v:"1"}]},
+  {id:"p16",name:"场外右对齐（名字不动）",desc:"场外内容往右挪并靠右对齐，名字仍留在左边原位",rules:[{t:"ooc",k:"msgShift",v:"28%"},{t:"ooc",k:"align",v:"right"}]},
+  {id:"p8",name:"PL 正文对齐",desc:"PL 正文按名字列宽统一左对齐，折行也对齐",rules:[{t:"pl",k:"indent",v:"name"},{t:"pl",k:"lineHeight",v:"1.6"}]},
+  {sep:true,label:"其余预设"},
+  {id:"p17",name:"名字｜正文 分栏线",desc:"名字独占一列、正文左侧一条竖线",rules:[{t:"all",k:"nameSplit",v:"solid"},{t:"all",k:"spaceAfter",v:"6px"}]},
   {id:"p2",name:"小说排版",desc:"衬线 + 首行缩进 + 宽行距",rules:[{t:"inScene",k:"fontFamily",v:"serif"},{t:"inScene",k:"indent",v:"2em"},{t:"inScene",k:"lineHeight",v:"1.85"},{t:"inScene",k:"spaceAfter",v:"12px"}]},
-  {id:"p3",name:"剧本格式",desc:"名字独占一行并加粗",rules:[{t:"all",k:"nameLayout",v:"block"},{t:"all",k:"nameBold",v:"1"},{t:"all",k:"spaceAfter",v:"12px"}]},
+  {id:"p3",name:"剧本格式",desc:"名字独占一行、正文另起一行并加粗",rules:[{t:"all",k:"nameLayout",v:"block"},{t:"all",k:"nameBold",v:"1"},{t:"all",k:"spaceAfter",v:"12px"}]},
   {id:"p4",name:"紧凑模式",desc:"小字号 + 窄行距",rules:[{t:"all",k:"fontSize",v:"9pt"},{t:"all",k:"lineHeight",v:"1.35"},{t:"all",k:"spaceAfter",v:"6px"},{t:"all",k:"hideTime",v:"1"}]},
   {id:"p5",name:"气泡对话",desc:"圆角气泡 + 段距",rules:[{t:"all",k:"bubble",v:"1"},{t:"all",k:"spaceAfter",v:"12px"},{t:"all",k:"hideUid",v:"1"}]},
   {id:"p6",name:"KP 权威样式",desc:"KP 左侧主色竖线",rules:[{t:"kp",k:"borderLeft",v:"3px solid #5165e8"},{t:"kp",k:"nameBold",v:"1"},{t:"kp",k:"bgColor",v:"#f3f5ff"}]},
   {id:"p7",name:"骰子结果醒目",desc:"骰子行高亮 + 等宽",rules:[{t:"dice",k:"fontFamily",v:"mono"},{t:"dice",k:"diceHighlight",v:"1"},{t:"dice",k:"bgColor",v:"#fffaf0"}]},
-  {id:"p8",name:"PL 正文对齐",desc:"PL 正文按名字列宽统一左对齐，折行也对齐",rules:[{t:"pl",k:"indent",v:"name"},{t:"pl",k:"lineHeight",v:"1.6"}]},
   {id:"p9",name:"纯净阅读",desc:"隐藏时间/账号/场外",rules:[{t:"all",k:"hideTime",v:"1"},{t:"all",k:"hideUid",v:"1"},{t:"ooc",k:"opacity",v:"0.38"}]},
-  {id:"p10",name:"场外整行右对齐",desc:"名字和场外内容一起靠右、名字斜体",rules:[{t:"ooc",k:"rowAlign",v:"right"},{t:"ooc",k:"textItalic",v:"1"},{t:"ooc",k:"nameItalic",v:"1"}]},
   {id:"p11",name:"复古打字机",desc:"等宽 + 分割线",rules:[{t:"all",k:"fontFamily",v:"mono"},{t:"all",k:"divider",v:"1"},{t:"all",k:"letterSpacing",v:"0.5px"}]},
   {id:"p12",name:"宽屏留白",desc:"整块留白 + 大字",rules:[{t:"inScene",k:"fontSize",v:"12pt"},{t:"inScene",k:"lineHeight",v:"2.1"},{t:"inScene",k:"blockIndent",v:"12%"}]},
-  {id:"p13",name:"场外隐藏",desc:"场外淡到几乎不可见",rules:[{t:"ooc",k:"opacity",v:"0.38"},{t:"ooc",k:"fontSize",v:"9pt"},{t:"ooc",k:"align",v:"right"}]},
   {id:"p14",name:"彩色分隔",desc:"每类左侧彩条",rules:[{t:"kp",k:"borderLeft",v:"3px solid #5165e8"},{t:"pl",k:"borderLeft",v:"3px solid #2e9e6b"},{t:"dice",k:"borderLeft",v:"3px solid #e2a33c"},{t:"ooc",k:"borderLeft",v:"3px solid #b7bfd4"}]},
-  {id:"p15",name:"全场统一对齐",desc:"所有行正文按同一列宽左对齐，折行也对齐",rules:[{t:"all",k:"indent",v:"name"}]},
-  {id:"p16",name:"场外右移并右对齐（名字不动）",desc:"场外内容往右挪并靠右对齐，名字仍留在左边原位",rules:[{t:"ooc",k:"msgShift",v:"28%"},{t:"ooc",k:"align",v:"right"}]}
+  {id:"p15",name:"全场统一对齐",desc:"所有行正文按同一列宽左对齐，折行也对齐",rules:[{t:"all",k:"indent",v:"name"}]}
 ];
 
 /* 插入单条内容时可套用的行级排版（只作用于这一行，优先于全局规则） */
@@ -499,9 +517,14 @@ function defaultState(){
     volumes:[], pending:null, pickIds:[], viewVol:"main", volStart:null, volStartBase:null,   /* 分页：viewVol=唯一的「当前页」；volStart/volStartBase=当前段起点与段前基线；主页(最终稿)数据固定不走视图层 */
     segments:[],   /* 独立段：从分页插入主页的批次，各自一套排版规则 */
     typoHits:null, lastReport:"",
-    undo:[], redo:[]
+    undo:[], redo:[], customPresets:[]
   };
 }
+/* 自定义预设要连「当前排版 / 配色」一起保存：除了规则，还有这些全局显示开关和人物配色。
+   收进同一组键，撤回快照也能一并带走，避免套用预设后撤回把冒号 / 配色丢半截。 */
+const DISP_KEYS=["colonMode","nameBrackets","nameSpace","textColorFollow","colorTogether","nameWeightDefault","showColon"];
+function pickDisp(){const o={};DISP_KEYS.forEach(k=>o[k]=S[k]);return o}
+function applyDisp(o){if(!o)return;DISP_KEYS.forEach(k=>{if(o[k]!==undefined)S[k]=o[k]})}
 let S = defaultState();
 let runtime = { panelTab:"import", typoRegex:null, typoLookup:new Map(), lastFocus:null, replaceTarget:null, lastRange:null, dragId:null, dragOverId:null, dragBefore:true };
 
@@ -593,12 +616,14 @@ function loadState(){
 function snap(){
   return {vol:S.viewVol,items:clone(V()),persons:clone(S.persons),rules:clone(R()),categories:clone(S.categories),segments:clone(S.segments||[]),
     appliedPresets:clone(S.appliedPresets),activePreset:S.activePreset,
-    markDel:clone(S.markDel),selected:clone(S.selected),page:S.page};
+    markDel:clone(S.markDel),selected:clone(S.selected),page:S.page,
+    customPresets:clone(S.customPresets||[]),disp:pickDisp()};
 }
 function applySnap(u){
   S.viewVol=u.vol||"main";S.activeVol=S.viewVol;setV(u.items);S.persons=u.persons;setR(u.rules||[]);S.categories=u.categories;S.segments=clone(u.segments||[]);
   S.appliedPresets=u.appliedPresets||[];S.activePreset=u.activePreset||null;
   S.markDel=u.markDel;S.selected=u.selected;S.page=u.page;S.typoHits=null;
+  S.customPresets=clone(u.customPresets||[]);applyDisp(u.disp);
 }
 function pushUndo(label){
   S.undo.push(Object.assign({label},snap()));
@@ -1145,7 +1170,14 @@ function styleFor(it){
       case "align":st.msg.textAlign=v;st.msgAlignOnly=v;break;   /* 只动正文：DOCX 里不能整段 w:jc，否则名字会跟着跑 */
       /* 整行对齐：meta + 正文作为一个整体靠右 / 居中，名字不再留在左边 */
       case "rowAlign":if(v){st.rowAlign=v;st.classes.push("row-"+v);st.msg.textAlign=v;}break;
-      case "nameLayout":if(v==="block")st.name.display="block";if(v==="hide")st.name.display="none";if(v==="inline")st.name.display="inline";break;
+      /* nameLayout:"block" 以前只改 .nm 的 display，但 .line 是 flex、.meta 与 .msg 并排，
+         名字根本换不了行。这里同时给整行挂 name-block，由 CSS 把 .line 改成块级。 */
+      case "nameLayout":
+        if(v==="block"){st.name.display="block";st.classes.push("name-block")}
+        if(v==="hide")st.name.display="none";
+        if(v==="inline")st.name.display="inline";
+        break;
+      case "nameSplit":if(v){st.classes.push("name-split","split-"+v);st.splitLine=v}break;
       case "indent":if(v==="name")st.classes.push("body-align");else st.msg.textIndent=v;break;
       case "blockIndent":st.line.marginLeft=v;break;
       /* 正文右移：只给正文块加左外边距，名字仍钉在左边（与 blockIndent 整行一起移动相对） */
@@ -1769,6 +1801,21 @@ function ruleRows(pid){
     '</div>';
   }).join("");
 }
+function presetListHtml(){
+  return PRESETS.map(p=>p.sep
+    ? '<div class="preset-sep">'+esc(p.label||"")+'</div>'
+    : '<button class="preset" data-act="preset" data-v="'+p.id+'"><b>'+esc(p.name)+'</b><small>'+esc(p.desc)+'</small></button>').join("");
+}
+function customPresetHtml(){
+  const list=S.customPresets||[];
+  if(!list.length)return '<div class="hint">还没有自定义预设。调好排版 / 配色后，在上面输入名字点「保存当前」。</div>';
+  return list.map(p=>'<div class="preset-card"><div class="pc-top">'+
+    '<span class="pc-name" style="cursor:default">'+esc(p.name)+'</span>'+
+    '<span class="pc-n">'+((p.rules||[]).length)+' 条 / '+Object.keys(p.persons||{}).length+' 人</span>'+
+    '<button class="btn sm" data-act="customApply" data-v="'+esc(p.id)+'" title="套用这套预设">套用</button>'+
+    '<button class="btn sm danger" data-act="customDel" data-v="'+esc(p.id)+'" title="删除这套预设（可撤回）">删除</button>'+
+    '</div></div>').join("");
+}
 function presetCards(){
   if(!S.appliedPresets.length)return '<div class="hint">还没有套用预设。点上面的预设即可加入；加入后点预设名字展开，逐条调整或整组删除。</div>';
   return S.appliedPresets.map(p=>{
@@ -1939,7 +1986,12 @@ layout:()=>'<h3>排版 / 配色</h3>'+(currentVol()&&currentVol().follow===false
     '<button class="btn" data-act="qcReset">恢复跟随人物色</button></div>'+
   '<div class="hint" style="margin-top:6px">场外常用灰 #8991a5；骰子 / KP / PL / 场内 / 指定人物都能单独改。规则会进「自定义规则」，可单独改 / 停用 / 删。</div></div>'+
   '<div class="sec"><div class="sec-t">一键预设（点一下加入，可再改）</div><div class="preset-grid">'+
-  PRESETS.map(p=>'<button class="preset" data-act="preset" data-v="'+p.id+'"><b>'+esc(p.name)+'</b><small>'+esc(p.desc)+'</small></button>').join("")+'</div></div>'+
+  presetListHtml()+'</div></div>'+
+  '<div class="sec"><div class="sec-t">我的预设（保存当前排版 / 配色）</div>'+
+  '<div class="row" style="gap:6px"><input type="text" id="customPresetName" placeholder="给这套排版起个名字…" style="flex:1;min-width:0">'+
+  '<button class="btn primary sm" data-act="customSave">保存当前</button></div>'+
+  '<div class="hint" style="margin-top:5px">把当前所有排版规则、人物配色、冒号 / 尖括号 / 名字加粗等显示设置一起存下来；套用时作为一整套加入，可展开逐条改，也可撤回。</div>'+
+  '<div style="margin-top:8px">'+customPresetHtml()+'</div></div>'+
   '<div class="sec"><div class="sec-t">已套用预设（'+S.appliedPresets.length+'）</div>'+presetCards()+presetDetail()+
   '<button class="btn sm block danger" data-act="rulesClear" style="margin-top:8px">清空全部规则与预设</button></div>'+
   '<div class="sec"><div class="sec-t">自由组合 · 新建规则</div>'+
@@ -2098,6 +2150,7 @@ function renderPanel(){
     keep.pasteText=$("#pasteText")?$("#pasteText").value:"";
     keep.linkInput=$("#linkInput")?$("#linkInput").value:"";
   }
+  if($("#customPresetName"))keep.customPresetName=$("#customPresetName").value;
   const f=PANELS[S.tab]||PANELS.import;
   $("#panels").innerHTML='<div class="panel">'+f()+'</div>';
   Object.keys(keep).forEach(id=>{const el=document.getElementById(id);if(el)el.value=keep[id]});
@@ -2431,7 +2484,9 @@ function exportItems(){
   return S.dropUnreplacedImg?list.filter(it=>!exportDropEmptyLine(it)):list;
 }
 function exportLineHtml(it){
-  const st=styleFor(it),ba=st.classes.includes("body-align"),whole=st.rowAlign;
+  const st=styleFor(it),ba=st.classes.includes("body-align"),whole=st.rowAlign,
+    nb=st.classes.includes("name-block"),
+    sc=st.classes.find(c=>c.indexOf("split-")===0)||"";
   const tm=S.filters.timeHide?"":(S.filters.yearHide?fmtTime(it.time,false):fmtTime(it.time,true));
   let content=msgHtml(it,true);
   content=content.replace(/contenteditable="[^"]*"/g,"").replace(/\sdata-editmsg="[^"]*"/g,"");
@@ -2441,11 +2496,16 @@ function exportLineHtml(it){
     (wantColon(it)?'<span class="c" style="'+nameInlineStyle(st)+'">：'+nameGapHtml(it)+'</span>':'');
   const lineCss=styleStr(st.line)+(whole?';justify-content:'+(whole==="right"?"flex-end":"center"):'');
   const msgCss=styleStr(st.msg)+(whole?';flex:0 1 auto;max-width:72%':'');
-  return '<div class="l '+(isOOC(it)?"ooc":"")+' '+(guessRole(it)==="dice"?"dice":"")+(ba?" ba":"")+(whole?" row-"+whole:"")+'" style="'+lineCss+'">'+
-    (ba?'<span class="meta">'+meta+'</span>':meta)+
+  return '<div class="l '+(isOOC(it)?"ooc":"")+' '+(guessRole(it)==="dice"?"dice":"")+(ba?" ba":"")+(whole?" row-"+whole:"")+
+    (nb?" name-block":"")+(sc?" name-split "+sc:"")+'" style="'+lineCss+'">'+
+    ((ba||nb||sc)?'<span class="meta">'+meta+'</span>':meta)+
     '<span class="m" style="'+msgCss+'">'+content+'</span></div>';
 }
-const EXPORT_CSS='body{font-family:system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;max-width:900px;margin:28px auto;padding:0 22px;line-height:1.8;color:#232838;background:#fff}h2{font-size:19px;border-bottom:2px solid #5165e8;padding-bottom:10px}.l{display:flex;gap:10px;padding:4px 8px;border-radius:6px;margin-bottom:3px}.n{font-weight:400;white-space:nowrap}.t{color:#999;font-size:11px;white-space:nowrap}.u{color:#aaa;font-size:10px;white-space:nowrap}.c{margin-left:-6px;white-space:nowrap;font-weight:400}.m{flex:1;white-space:pre-wrap;word-break:break-word}:root{--name-w:10em}.l.ba .meta{flex:0 0 var(--name-w,10em);width:var(--name-w,10em);display:inline-flex;flex-wrap:wrap;align-content:flex-start;gap:0 5px}.l.ba .m{flex:1;min-width:0}.ooc{opacity:.6}.dice{font-family:ui-monospace,Consolas,monospace;font-size:12px}img{max-width:420px;border-radius:6px;display:block;margin:4px 0}.img-broken{color:#e8785b}.img-broken::after{content:"[图片]"}.img-token::after{content:"[图片]"}';
+const EXPORT_CSS='body{font-family:system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;max-width:900px;margin:28px auto;padding:0 22px;line-height:1.8;color:#232838;background:#fff}h2{font-size:19px;border-bottom:2px solid #5165e8;padding-bottom:10px}.l{display:flex;gap:10px;padding:4px 8px;border-radius:6px;margin-bottom:3px}.n{font-weight:400;white-space:nowrap}.t{color:#999;font-size:11px;white-space:nowrap}.u{color:#aaa;font-size:10px;white-space:nowrap}.c{margin-left:-6px;white-space:nowrap;font-weight:400}.m{flex:1;white-space:pre-wrap;word-break:break-word}:root{--name-w:10em}.l.ba .meta{flex:0 0 var(--name-w,10em);width:var(--name-w,10em);display:inline-flex;flex-wrap:wrap;align-content:flex-start;gap:0 5px}.l.ba .m{flex:1;min-width:0}.ooc{opacity:.6}.dice{font-family:ui-monospace,Consolas,monospace;font-size:12px}img{max-width:420px;border-radius:6px;display:block;margin:4px 0}.img-broken{color:#e8785b}.img-broken::after{content:"[图片]"}.img-token::after{content:"[图片]"}'+
+'.l.name-block{display:block}.l.name-block .meta{display:block;width:auto}.l.name-block .m{display:block;margin-left:0}'+
+'.l.name-split .meta{flex:0 0 var(--name-w,10em);width:var(--name-w,10em);display:inline-flex;flex-wrap:wrap;align-content:flex-start;gap:0 5px}'+
+'.l.name-split .m{border-left:1px solid #b7bfd4;padding-left:18px}'+
+'.l.split-solid .m{border-left-color:#6b7280}.l.split-brand .m{border-left:2px solid #5165e8}';
 /* Word 打开 HTML 版 .doc 时不支持 flexbox，也不认 white-space:pre-wrap。
    原来 .m 是 <span>，靠 .l{display:flex} 才成为块级；Word 里退回 inline，
    text-align / text-indent / margin-left 全部失效 → 「预览对、导出错」。
@@ -2459,7 +2519,8 @@ const EXPORT_DOC_CSS =
   'img{max-width:320px;height:auto}'+
   '@page{size:A4;margin:1.8cm}';
 function exportLineDoc(it,nameW){
-  const st=styleFor(it),ba=st.classes.includes("body-align");
+  const st=styleFor(it),ba=st.classes.includes("body-align"),
+    nb=st.classes.includes("name-block"),sp=!!st.splitLine;
   const tm=S.filters.timeHide?"":(S.filters.yearHide?fmtTime(it.time,false):fmtTime(it.time,true));
   let content=msgHtml(it,true);
   content=content.replace(/contenteditable="[^"]*"/g,"").replace(/\sdata-editmsg="[^"]*"/g,"")
@@ -2473,7 +2534,7 @@ function exportLineDoc(it,nameW){
   /* 整块右移：Word 对 div/table 的 margin-left 不稳，放到第一列的 padding-left 最可靠 */
   const whole=st.rowAlign;   /* 整行对齐：表格整体靠右 / 居中，名字列也跟着对齐 */
   const metaCss='white-space:nowrap;font-size:10.5pt;vertical-align:top;padding:1pt 2pt 2pt 2pt;'+
-    (ba?'width:'+nameW+';':'')+(st.line.marginLeft?'padding-left:'+st.line.marginLeft+';':'')+
+    ((ba||sp)?'width:'+nameW+';':'')+(st.line.marginLeft?'padding-left:'+st.line.marginLeft+';':'')+
     (whole?'text-align:'+whole+';':'')+bg+pb+bd+dv;
   const mStyle=Object.assign({fontSize:"10.5pt",lineHeight:"1.5"},st.msg);
   /* 正文右移（名字不动）：Word 对 td 的 margin-left 不稳，转成第二列的 padding-left 最可靠；
@@ -2482,15 +2543,19 @@ function exportLineDoc(it,nameW){
   const msgCss=styleStr(mStyle)+
     /* width:100% 让这一列吃掉剩余宽度，第一列才会收缩到「时间+名字」的内容宽度；
        整行对齐时反过来：表格不能占满，名字和正文要一起缩到右侧 */
-    ';vertical-align:top;padding:1pt 2pt 2pt 2pt;white-space:normal;'+(whole?'':'width:100%;')+(mShift?'padding-left:'+mShift+';':'')+dim+dice+bg+pb+dv;
+    ';vertical-align:top;padding:1pt 2pt 2pt 2pt;white-space:normal;'+(whole?'':'width:100%;')+(mShift?'padding-left:'+mShift+';':'')+
+    (sp?'border-left:1px solid #888888;padding-left:20pt;':'')+dim+dice+bg+pb+dv;
   const meta='<span style="'+styleStr(st.time)+'">'+esc(tm)+'</span>'+
-    (st.name.display==="block"?'<br>':'')+
+    (!nb&&st.name.display==="block"?'<br>':'')+
     '<span style="'+styleStr(st.name)+'">'+esc(nameLabel(it))+(wantColon(it)?'':nameGapHtml(it))+'</span>'+
     ((!S.filters.userIdHide&&it.uid)?'<span style="'+styleStr(st.uid)+';font-size:7.5pt;color:#aaa">('+esc(it.uid)+')</span>':'')+
     (wantColon(it)?'<span style="'+nameInlineStyle(st,nameFontPt(st))+'">：'+nameGapHtml(it)+'</span>':'');
   const tableOpen=whole
     ? '<table align="'+(whole==="right"?"right":"center")+'" style="width:auto;border-collapse:collapse;border:none;margin:0;padding:0">'
     : '<table style="width:100%;border-collapse:collapse;border:none;margin:0;padding:0">';
+  /* 剧本格式：名字与正文各占一行。DOC 的表格改成两行单列，避免名字和正文并排。 */
+  if(nb)return tableOpen+'<tr><td style="'+metaCss+'">'+meta+'</td></tr>'+
+    '<tr><td style="'+msgCss+'">'+content+'</td></tr></table>';
   return tableOpen+'<tr><td style="'+metaCss+'">'+meta+'</td><td style="'+msgCss+'">'+content+'</td></tr></table>';
 }
 function exportHtml(standalone){
@@ -2697,7 +2762,8 @@ function docxBodyRuns(it,bodyPr){
   return parts.map(x=>x.t==="img"?docxDrawing(x.v):docxRuns(x.v,bodyPr)).join("");
 }
 function docxPara(it,colTwips){
-  const st=styleFor(it),ba=st.classes.includes("body-align"),whole=st.rowAlign;
+  const st=styleFor(it),ba=st.classes.includes("body-align"),whole=st.rowAlign,
+    nb=st.classes.includes("name-block"),sp=!!st.splitLine;
   const tm=S.filters.timeHide?"":(S.filters.yearHide?fmtTime(it.time,false):fmtTime(it.time,true));
   const ooc=isOOC(it),dice=guessRole(it)==="dice";
   const nameHex=docxHex(st.name.color)||"3A49B8";
@@ -2731,11 +2797,13 @@ function docxPara(it,colTwips){
   if(it.uid&&!S.filters.userIdHide&&!(st.uid&&st.uid.display==="none"))nameRuns+=docxRuns("("+it.uid+")",smallPr);
   if(wantColon(it))nameRuns+=docxRuns("：",namePr);
   let bodyRuns=docxBodyRuns(it,bodyPr);
-  if(ma&&ma!=="left"&&!whole){
-    const jcVal=ma==="justify"?"both":ma;
+  if((ma&&ma!=="left"&&!whole)||sp){
+    const jcVal=ma==="justify"?"both":(ma||"");
     const w1=Math.min(colTwips,4200),w2=Math.max(1200,9866-w1);
     const cell=(runs,align)=>'<w:p><w:pPr><w:spacing w:before="0" w:after="0"/>'+(align?'<w:jc w:val="'+align+'"/>':'')+'</w:pPr>'+runs+'</w:p>';
-    const bd=['top','left','bottom','right','insideH','insideV'].map(x=>'<w:'+x+' w:val="nil"/>').join("");
+    /* 分栏竖线：表级 insideV 就是两列之间那条线，比单元格边框更稳 */
+    const bd=['top','left','bottom','right','insideH'].map(x=>'<w:'+x+' w:val="nil"/>').join("")+
+      (sp?'<w:insideV w:val="single" w:sz="8" w:space="0" w:color="888888"/>':'<w:insideV w:val="nil"/>');
     return '<w:tbl><w:tblPr><w:tblW w:w="9866" w:type="dxa"/><w:tblBorders>'+bd+'</w:tblBorders>'+
       '<w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="0" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar></w:tblPr>'+
       '<w:tblGrid><w:gridCol w:w="'+w1+'"/><w:gridCol w:w="'+w2+'"/></w:tblGrid>'+
@@ -2761,6 +2829,11 @@ function docxPara(it,colTwips){
   const bl=/#([0-9a-fA-F]{6})/.exec(st.line.borderLeft||"");
   if(bl)pPr+='<w:pBdr><w:left w:val="single" w:sz="18" w:space="4" w:color="'+bl[1].toUpperCase()+'"/></w:pBdr>';
   pPr+='</w:pPr>';
+  /* 剧本格式：名字一个段落、正文一个段落。名字段去掉缩进 / 制表位，避免 hanging 把名字推走。 */
+  if(nb){
+    const pPrName=pPr.replace(/<w:ind[^>]*\/>/,'').replace(/<w:tabs>[\s\S]*?<\/w:tabs>/g,'');
+    return '<w:p>'+pPrName+nameRuns+'</w:p>'+'<w:p>'+pPr+bodyRuns+'</w:p>';
+  }
   let runs=nameRuns;
   /* 名字（或冒号）与正文之间默认空一格（仅对有名字的行）；正文右移 / 正文列对齐时 tab 已拉开距离，不再重复 */
   if(hasName(it)&&S.nameSpace!==false&&!(tabPos&&!whole))runs+=docxRuns(" ",bodyPr);
@@ -2935,6 +3008,7 @@ function normalizeState(){
   S.typo=Object.assign(D.typo,S.typo||{});
   S.filters=Object.assign(D.filters,S.filters||{});
   S.selected=S.selected||[];S.markDel=S.markDel||[];S.undo=[];S.redo=[];
+  S.customPresets=Array.isArray(S.customPresets)?S.customPresets:[];
   S.rules=S.rules||[];S.docs=S.docs||[];S.categories=S.categories||[];S.persons=S.persons||{};
   S.houseRule=Number(S.houseRule)||0;S.normalLabel=S.normalLabel||"成功";S.diceMode=S.diceMode||"rewrite";
   S.mode=S.mode||"browse";S.pageSize=Number(S.pageSize)||200;S.tab=S.tab||"import";
@@ -3105,6 +3179,38 @@ batchRole:(el)=>{if(!S.selected.length){toast("请先选中行","err");return}
 batchClearCat:()=>{if(!S.selected.length){toast("请先选中行","err");return}
   V().forEach(it=>{if(S.selected.includes(it.id))it.cat=""});refresh();toast("已清除分类","ok")},
 selClear:()=>{pushUndoMerge("清空选择");S.selected=[];refresh(true);toast("已清空选择 · 可点「撤回」恢复")},
+customSave:()=>{
+  const el=$("#customPresetName"),nm=(el?el.value:"").trim()||("我的预设 "+((S.customPresets||[]).length+1));
+  pushUndo("保存自定义预设："+nm);
+  const rules=R().filter(r=>r.on).map(r=>({t:r.t,k:r.k,v:r.v}));
+  const persons={};
+  Object.keys(S.persons||{}).forEach(n=>{const p=S.persons[n];
+    if(p&&(p.color||(p.style&&Object.keys(p.style||{}).length)))persons[n]={color:p.color||"",style:clone(p.style||{})}});
+  (S.customPresets=S.customPresets||[]).push({id:uid(),name:nm,
+    desc:rules.length+" 条规则 · "+Object.keys(persons).length+" 个人物配色",
+    rules,persons,disp:pickDisp(),created:Date.now()});
+  if(el)el.value="";
+  refresh(true);toast("已保存「"+nm+"」：当前排版 / 配色","ok")},
+customApply:(el)=>{
+  const p=(S.customPresets||[]).find(x=>x.id===el.dataset.v);if(!p)return;
+  pushUndo("套用自定义预设："+p.name);
+  const inst={id:uid(),presetId:p.id,name:p.name,on:true};
+  S.appliedPresets.push(inst);
+  (p.rules||[]).forEach(r=>R().push({id:uid(),pid:inst.id,t:r.t,k:r.k,v:r.v,on:true}));
+  Object.keys(p.persons||{}).forEach(n=>{
+    if(!S.persons[n])S.persons[n]={role:"",color:"",style:{}};
+    const src=p.persons[n];
+    if(src.color!==undefined)S.persons[n].color=src.color;
+    if(src.style)S.persons[n].style=clone(src.style);
+  });
+  applyDisp(p.disp);
+  S.activePreset=inst.id;
+  refresh(true);toast("已套用「"+p.name+"」","ok")},
+customDel:(el)=>{
+  const p=(S.customPresets||[]).find(x=>x.id===el.dataset.v);if(!p)return;
+  pushUndo("删除自定义预设："+p.name);
+  S.customPresets=S.customPresets.filter(x=>x.id!==p.id);
+  refresh(true);toast("已删除「"+p.name+"」，可撤回","ok")},
 preset:(el)=>{const p=PRESETS.find(p=>p.id===el.dataset.v);if(!p)return;
   pushUndo("套用预设："+p.name);
   const inst={id:uid(),presetId:p.id,name:p.name,on:true};
