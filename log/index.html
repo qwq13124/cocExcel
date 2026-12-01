@@ -94,6 +94,7 @@ input[type=file]{display:none}
 .btn.block{width:100%;justify-content:center}
 .btn.on{background:var(--brand);border-color:var(--brand);color:#fff}
 .btn[disabled]{opacity:.45;cursor:not-allowed}
+.btn.undo-btn[disabled]:hover{border-color:var(--line);color:var(--ink2);background:var(--panel2)}
 .chip{display:inline-flex;align-items:center;gap:5px;padding:3px 8px;border-radius:20px;
   background:var(--panel2);border:1px solid var(--line);font-size:11px;color:var(--ink2)}
 .chip .x{cursor:pointer;color:var(--muted);font-weight:700}
@@ -347,7 +348,8 @@ table.prev td.after{color:var(--green)}
     <input id="projName" class="proj-name" value="未命名工程" title="工程名称">
     <div class="top-status"><span class="dot-ok" id="saveDot"></span><span id="saveStatus">本地自动保存已开启</span></div>
     <div class="top-actions">
-      <button class="btn sm" data-act="undo" title="撤回上一次破坏性操作">撤回</button>
+      <button class="btn sm undo-btn" data-act="undo" id="btnUndo" title="撤回上一次操作">撤回</button>
+      <button class="btn sm undo-btn" data-act="redo" id="btnRedo" title="反撤回：撤销刚才的撤回">反撤回</button>
       <button class="btn sm" data-act="saveNow">保存</button>
       <button class="btn sm primary" data-act="openExport">导出</button>
       <button class="btn sm ghost" data-act="toggleTheme">夜间</button>
@@ -601,16 +603,30 @@ function pushUndo(label){
   S.undo.push(Object.assign({label},snap()));
   const maxSteps=V().length>3000?6:15;
   while(S.undo.length>maxSteps)S.undo.shift(); S.redo=[];
+  updateUndoButtons();
 }
 function doUndo(){
   const u=S.undo.pop(); if(!u){toast("没有可撤回的操作");return}
   S.redo.push(Object.assign({label:u.label},snap()));
-  applySnap(u);refresh(true);toast("已撤回："+u.label+"（选择/标记状态一并保留）","ok");
+  applySnap(u);refresh(true);toast("已撤回："+u.label+"（选择/标记状态一并保留）· 点「反撤回」可改回来","ok");
 }
 function doRedo(){
-  const r=S.redo.pop();if(!r){toast("没有可重做的操作");return}
+  const r=S.redo.pop();if(!r){toast("没有可反撤回的操作 · 需先点「撤回」");return}
   S.undo.push(Object.assign({label:r.label},snap()));
-  applySnap(r);refresh(true);toast("已重做："+r.label,"ok");
+  const maxSteps=V().length>3000?6:15;
+  while(S.undo.length>maxSteps)S.undo.shift();   /* 与 pushUndo 同限额，反复反撤回不会撑爆栈 */
+  applySnap(r);refresh(true);toast("已反撤回（重做）："+r.label,"ok");
+}
+/* 顶部撤回 / 反撤回按钮的实时状态：空栈禁用并说明原因，有栈时把将要撤销的操作名写进 tooltip。
+   两个栈都不写进 localStorage（快照太大），刷新页面后会清空，所以在禁用提示里说明白。 */
+function updateUndoButtons(){
+  const u=$("#btnUndo"),r=$("#btnRedo");if(!u||!r)return;
+  const us=S.undo||[],rs=S.redo||[];
+  const ul=us.length?us[us.length-1].label:"",rl=rs.length?rs[rs.length-1].label:"";
+  u.disabled=!us.length;
+  u.title=us.length?"撤回：「"+ul+"」（共 "+us.length+" 步 · Ctrl+Z）":"没有可撤回的操作 · 仅当前会话有效";
+  r.disabled=!rs.length;
+  r.title=rs.length?"反撤回：「"+rl+"」（共 "+rs.length+" 步 · Ctrl+Y / Ctrl+Shift+Z）":"没有可反撤回的操作 · 先点「撤回」；仅当前会话有效，刷新后清空";
 }
 
 /* ===================== 导入 / 解析 ===================== */
@@ -1334,8 +1350,8 @@ function bindImgErrors(){
     },{once:true});
   });
 }
-function renderAll(panel){renderTabbar();renderNav();renderToolbar();renderLog();if(panel!==false)renderPanel();saveSoon()}
-function refresh(panel){syncSegRules();renderTabbar();renderToolbar();renderLog();if(panel)renderPanel();saveSoon()}
+function renderAll(panel){renderTabbar();renderNav();renderToolbar();renderLog();if(panel!==false)renderPanel();updateUndoButtons();saveSoon()}
+function refresh(panel){syncSegRules();renderTabbar();renderToolbar();renderLog();if(panel)renderPanel();updateUndoButtons();saveSoon()}
 function setTab(t){
   S.tab=t;
   const want=(t==="delete")?"delete":(S.mode==="delete"?"browse":S.mode);
@@ -1964,13 +1980,13 @@ typo:()=>'<h3>错别字检查</h3><p class="sub">内置 '+TYPO_ENTRIES.length+' 
   '<div class="sec"><div class="row"><button class="btn primary grow" data-act="typoRun">检查错别字</button>'+
   '<button class="btn" data-act="typoOff">关闭高亮</button></div><div id="typoResults" style="margin-top:10px">'+typoResults()+'</div></div>',
 
-delete:()=>'<h3>删除模式</h3><p class="sub">点左侧「删除模式」即进入标记状态：点哪句标记哪句，最后一键确认。撤回统一用右上角「撤回」。</p>'+
+delete:()=>'<h3>删除模式</h3><p class="sub">点左侧「删除模式」即进入标记状态：点哪句标记哪句，最后一键确认。撤回统一用右上角「撤回」，撤回后可点「反撤回」改回来。</p>'+
   '<div class="sec"><div class="card"><div style="font-size:20px;font-weight:700;color:var(--red)">'+S.markDel.length+'</div>'+
   '<div class="hint">条已标记待删除</div></div>'+
   '<button class="btn danger block" style="margin-top:8px" data-act="delConfirm">一键确认删除</button>'+
   '<div class="grid2" style="margin-top:8px"><button class="btn" data-act="delInvert">反选标记</button>'+
   '<button class="btn" data-act="delClear">清空标记</button></div></div>'+
-  '<div class="sec"><div class="hint">删除后数据进入撤回栈（最多 15 步），点右上角「撤回」即可恢复，并保留当时被标记 / 被选中的状态。切到别的面板会自动退出标记状态。</div></div>'+
+  '<div class="sec"><div class="hint">删除后数据进入撤回栈（最多 15 步），点右上角「撤回」即可恢复，并保留当时被标记 / 被选中的状态；撤回后点「反撤回」可再改回来（一旦做了新操作，反撤回机会就会清空）。切到别的面板会自动退出标记状态。</div></div>'+
   '<div class="sec"><div class="sec-t">过滤后的无内容行</div>'+
   '<div class="hint">按当前过滤状态判断：仍可见、但既没有文字、也没有可见图片的行。典型是开了「图片 / 表情包不显示」后只剩图的行 / 只有「回复」标记没有正文的行 / 空白行。已被整行过滤隐藏的不算。</div>'+
   emptyRowsHtml()+'</div>',
@@ -2018,7 +2034,7 @@ insert:()=>'<h3>插入其他内容</h3><p class="sub">log 里缺的内容可以�
 
 export:()=>'<h3>保存 / 导出</h3><p class="sub">所有改动自动存到浏览器本地；建议定期导出工程 JSON 做备份（换电脑 / 清缓存不丢）。<b>无论顶部切到哪一页，导出的永远是「主页」这个最终稿。</b>预览里的「（导出时不显示）起始 / 结束」标记不会出现在导出文件里。</p>'+
   '<div class="sec"><div class="sec-t">工程</div>'+
-  '<div class="card"><div class="hint">当前 '+S.items.length+' 条 · '+S.rules.length+' 条排版规则 · '+S.categories.length+' 个分类 · 撤回栈 '+S.undo.length+' 步</div></div>'+
+  '<div class="card"><div class="hint">当前 '+S.items.length+' 条 · '+S.rules.length+' 条排版规则 · '+S.categories.length+' 个分类 · 撤回栈 '+S.undo.length+' 步 · 可反撤回 '+S.redo.length+' 步</div></div>'+
   '<div class="grid2"><button class="btn" data-act="saveNow">立即保存</button>'+
   '<button class="btn primary" data-act="exportProject">导出工程 JSON</button>'+
   '<button class="btn" data-act="importProject">载入工程 JSON</button>'+
@@ -2953,6 +2969,7 @@ pageFirst:()=>{S.page=1;refresh()},pagePrev:()=>{S.page=Math.max(1,S.page-1);ref
 pageNext:()=>{S.page++;refresh();$("#logWrap").scrollTop=0},pageLast:()=>{S.page=Math.max(1,Math.ceil(visibleItems().length/S.pageSize));refresh();$("#logWrap").scrollTop=0},
 toggleTheme:()=>{S.theme=S.theme==="dark"?"light":"dark";document.documentElement.dataset.theme=S.theme;saveSoon()},
 undo:()=>doUndo(),
+redo:()=>doRedo(),
 saveNow:()=>{saveState();toast("已保存到浏览器本地","ok")},
 openExport:()=>modal("导出","<div class='hint' style='margin-bottom:12px'>导出会应用当前过滤、排版与删除结果；<b>带样式</b>保留颜色 / 对齐 / 排版，<b>纯文本</b>只保留文字。</div>"+
   '<div class="sec-t">带样式（保留颜色 / 排版 / 对齐）</div><div class="grid2">'+
@@ -3433,6 +3450,19 @@ document.addEventListener("click",e=>{
   const el=e.target.closest("[data-act]");if(!el)return;
   const fn=ACT[el.dataset.act];if(fn){e.preventDefault();fn(el,e)}
 });
+/* 全局撤回 / 反撤回快捷键：Ctrl(Cmd)+Z 撤回，Ctrl+Y 或 Ctrl+Shift+Z 反撤回。
+   ⚠️ 焦点在输入框 / 正文编辑区时不拦截，让浏览器原生的「撤销刚打的字」生效，
+   否则在正文里按 Ctrl+Z 会把整篇 log 回滚，非常吓人。中文输入法选字期间也不拦。 */
+document.addEventListener("keydown",e=>{
+  if(!(e.ctrlKey||e.metaKey)||e.altKey||e.isComposing||e.keyCode===229)return;
+  const k=String(e.key||"").toLowerCase();
+  if(k!=="z"&&k!=="y")return;
+  if(k==="y"&&e.shiftKey)return;
+  const t=e.target;
+  if(t&&t.closest&&t.closest("input,textarea,select,[contenteditable]"))return;
+  e.preventDefault();
+  (k==="y"||e.shiftKey)?doRedo():doUndo();
+},true);
 document.addEventListener("change",e=>{
   const t=e.target;if(!t)return;
   /* ⚠️ 四个文件 input 都【没有】data-chg，必须先在这里拦下来。
