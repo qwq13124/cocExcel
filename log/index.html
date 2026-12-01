@@ -46,6 +46,11 @@ button{cursor:pointer}
   min-width:150px;max-width:230px;font-weight:600;outline:none}
 .proj-name:hover{border-color:var(--line)}
 .proj-name:focus{border-color:var(--brand);background:var(--panel2)}
+.contact{flex:0 0 auto;display:inline-flex;align-items:center;gap:4px;font-family:inherit;font-size:11px;line-height:1.2;
+  color:var(--muted);background:var(--panel2);border:1px solid var(--line);border-radius:14px;
+  padding:5px 10px;cursor:pointer;white-space:nowrap;transition:.15s}
+.contact:hover{border-color:var(--brand);color:var(--brand-ink);background:var(--brand-soft)}
+.contact b{color:var(--brand-ink);font-weight:700;letter-spacing:.3px}
 .top-status{margin-left:auto;color:var(--muted);font-size:11.5px;display:flex;align-items:center;gap:6px;white-space:nowrap}
 .dot-ok{width:7px;height:7px;border-radius:50%;background:var(--green);display:inline-block}
 .top-actions{display:flex;gap:6px}
@@ -360,6 +365,7 @@ table.prev td.after{color:var(--green)}
 <div class="app">
   <header class="topbar">
     <div class="brand"><span class="brand-mark"></span><div><b>跑团 Log 整理台</b><small>TRPG LOG STUDIO</small></div></div>
+    <button class="contact" data-act="copyQQ" title="点击复制 QQ 号，方便联系 / 反馈">QQ：<b>309219549</b></button>
     <input id="projName" class="proj-name" value="未命名工程" title="工程名称">
     <div class="top-status"><span class="dot-ok" id="saveDot"></span><span id="saveStatus">本地自动保存已开启</span></div>
     <div class="top-actions">
@@ -493,7 +499,7 @@ const INSERT_STYLES = {
 const IMPORT_FORMATS = [
   ["auto","自动识别"],["named","名字：正文（通用）"],["sealdice","海豹 JSON（items）"],["qq","QQ 导出格式 / 旧版消息管理器 TXT"],["colorizer","染色器导出格式"],
   ["sealedit","海豹编辑器格式"],["diceedit","Dice! 编辑器格式"],["sinanya","SinaNya 格式"],
-  ["fvtt","FVTT 日志格式"],["dyed","已染色日志格式"],["plain","纯文本（每行一条）"]
+  ["fvtt","FVTT 日志格式"],["dyed","已染色日志格式"],["mhtml","MHTML / Word 网页存档（.doc）"],["plain","纯文本（每行一条）"]
 ];
 
 /* 真实错别字词库（365 条，来自 toolisland 错别字检查工具，含类别/等级/释义/上下文豁免） */
@@ -779,6 +785,127 @@ function addItems(items,mode,docName){
 /* --- 各文本格式解析 --- */
 function makeParsedItem(o){return {id:uid(),seq:0,nickname:o.n||"?",uid:o.u||"",time:o.t||0,message:(o.m||"").replace(/\n+$/,""),
   isDice:!!o.d,role:"",cat:"",manualOOC:null,hidden:false,html:"",custom:false}}
+
+/* ===== MHTML / Word「单个文件网页」(.doc / .mht) 导入 =====
+   这类文件其实是 MIME multipart/related 包，text/html 那个 part 才是 log 本体；
+   以前按纯文本读进来 → MIME 头 + HTML 标签 + &lt; 实体糊一屏，看起来就是「全是乱码」。
+   这里按 boundary 拆包、解 quoted-printable / base64，再交给 DOMParser，
+   从 _time / _nickname / _message 这类结构化标签里取回人名、正文、时间。 */
+function mimePartDecode(p){
+  const s=String(p.body||"");
+  if(p.cte==="quoted-printable"){
+    const clean=s.replace(/=\r?\n/g,"");   /* 软换行 */
+    const bytes=[];
+    for(let i=0;i<clean.length;i++){
+      if(clean[i]==="="&&i+2<clean.length&&/^[0-9a-fA-F]{2}$/.test(clean.slice(i+1,i+3))){
+        bytes.push(parseInt(clean.slice(i+1,i+3),16));i+=2;continue;
+      }
+      const cp=clean.codePointAt(i);
+      if(cp<128)bytes.push(cp);
+      else{const u8=new TextEncoder().encode(String.fromCodePoint(cp));for(const b of u8)bytes.push(b);if(cp>0xFFFF)i++}
+    }
+    try{return new TextDecoder(p.charset).decode(new Uint8Array(bytes))}
+    catch(e){return new TextDecoder("utf-8").decode(new Uint8Array(bytes))}
+  }
+  if(p.cte==="base64"){
+    try{
+      const bin=atob(s.replace(/\s+/g,"")),u8=new Uint8Array(bin.length);
+      for(let i=0;i<bin.length;i++)u8[i]=bin.charCodeAt(i);
+      try{return new TextDecoder(p.charset).decode(u8)}
+      catch(e){return new TextDecoder("utf-8").decode(u8)}
+    }catch(e){return s}
+  }
+  /* 8bit / binary / 无传输编码：FileReader 已按 UTF-8（乱码时 GBK 兜底）解好，别再解一次 */
+  return s;
+}
+function mhtmlHtmlText(t){
+  const head=String(t||"").slice(0,20000);
+  if(!/MIME-Version|Content-Type\s*:\s*multipart|<html|<!doctype|_nickname|list-item/i.test(head))return "";
+  const bm=/boundary\s*=\s*"([^"]+)"/i.exec(t)||/boundary\s*=\s*([^;\r\n]+)/i.exec(t);
+  const parts=[];
+  if(bm){
+    const sep="--"+bm[1].trim();
+    for(const seg of t.split(sep)){
+      const k=seg.search(/\r?\n\r?\n/);
+      if(k<0)continue;
+      const hs=seg.slice(0,k);
+      const body=seg.slice(k).replace(/^\r?\n\r?\n/,"");
+      const ct=/content-type\s*:\s*([^\r\n;]+)/i.exec(hs);
+      const cte=/content-transfer-encoding\s*:\s*([^\r\n;]+)/i.exec(hs);
+      const cs=/charset\s*=\s*"?([^"\r\n;]+)"?/i.exec(hs);
+      parts.push({
+        ctype:(ct?ct[1]:"").trim().toLowerCase(),
+        cte:(cte?cte[1]:"").trim().toLowerCase(),
+        charset:(cs?cs[1]:"utf-8").trim(),
+        body:body
+      });
+    }
+  }
+  let html="";
+  for(const p of parts){
+    if(p.ctype&&p.ctype!=="text/html")continue;
+    const d=mimePartDecode(p);
+    if(/<html|<!doctype|_nickname|list-item/i.test(d.slice(0,4000))){html=d;break}
+  }
+  if(!html){
+    /* 没有标准 MIME 头：可能就是直接存下来的着色器 HTML 导出 */
+    html=/<html|<!doctype|_nickname|list-item/i.test(String(t).slice(0,5000))?String(t):"";
+  }
+  return html;
+}
+function mhtmlNodeText(el){
+  if(!el)return "";
+  let h=el.innerHTML||"";
+  h=h.replace(/<script[\s\S]*?<\/script>/gi,"").replace(/<style[\s\S]*?<\/style>/gi,"");
+  h=h.replace(/<img[^>]*>/gi,"[图片]");       /* QQNT 外链图 → 工具已有的可替换占位 */
+  h=h.replace(/<br\s*\/?>/gi,"\n");
+  h=h.replace(/<\/?(?:p|div|li|tr|td|th|h[1-6]|blockquote|section)[^>]*>/gi,"\n");
+  const d=document.createElement("div");d.innerHTML=h;
+  return (d.textContent||"").replace(/[ \t]+\n/g,"\n").replace(/\n{2,}/g,"\n").replace(/^\n+|\n+$/g,"");
+}
+function cleanMhtmlName(s){
+  let n=String(s||"").trim().replace(/[：:]\s*$/,"").trim();
+  const inner=/^<([\s\S]+)>$/.exec(n);
+  if(inner)n=inner[1].trim();
+  return n||"旁白";
+}
+function parseMhtml(t){
+  const html=mhtmlHtmlText(t);
+  if(!html)return [];
+  let doc;try{doc=new DOMParser().parseFromString(html,"text/html")}catch(e){return []}
+  let nodes=Array.from(doc.querySelectorAll(".list-item-dynamic,.list-item"));
+  if(!nodes.length)nodes=Array.from(doc.querySelectorAll("tr"));
+  if(!nodes.length)nodes=Array.from(doc.querySelectorAll("._nickname,.nickname")).map(function(el){return el.parentElement}).filter(Boolean);
+  if(!nodes.length)return [];
+  /* MHTML 的 _time 只有 HH:MM:SS：从正文里探测一个 19xx/20xx 日期做基准，
+     探测不到用今天；跑团常跨夜，小时明显回退时自动 +1 天。 */
+  const dm=/\b((?:19[89]\d|20\d{2}))[-\/.](\d{1,2})[-\/.](\d{1,2})\b/.exec(html);
+  const now=new Date();
+  const by=dm?+dm[1]:now.getFullYear(),bmo=dm?+dm[2]:now.getMonth()+1,bd=dm?+dm[3]:now.getDate();
+  const out=[];let lastH=-1,dayOff=0;
+  for(const node of nodes){
+    let nEl=node.querySelector("._nickname,.nickname"),mEl=node.querySelector("._message,.message"),tEl=node.querySelector("._time,.time");
+    if(node.tagName==="TR"){
+      const tds=Array.from(node.querySelectorAll("td,th"));
+      if(tds.length>=2){if(!nEl)nEl=tds[0];if(!mEl)mEl=tds[1]}
+    }
+    if(!nEl&&!mEl)continue;
+    const name=cleanMhtmlName(nEl?nEl.textContent:"");
+    const msg=mhtmlNodeText(mEl);
+    if(!msg&&name==="旁白")continue;
+    let time=0;
+    const tm=/(\d{1,2}):(\d{2})(?::(\d{2}))?/.exec(String(tEl?tEl.textContent:"").trim());
+    if(tm){
+      const hh=+tm[1],mm=+tm[2],ss=+(tm[3]||0);
+      if(lastH>=0&&hh<lastH-8)dayOff++;
+      lastH=hh;
+      const d=new Date(by,bmo-1,bd+dayOff,hh,mm,ss);
+      if(!isNaN(d.getTime()))time=Math.floor(d.getTime()/1000);
+    }
+    out.push(makeParsedItem({n:name,u:"",t:time,m:msg}));
+  }
+  return out;
+}
 /* ===== 自动识别 =====
    以前 auto 靠一组正则门槛「猜一个格式」，门槛没命中就一路掉到纯文本兜底，
    把人名全丢成「旁白」——这就是「总是识别失败」的根因。
@@ -807,6 +934,17 @@ function parseQuality(items,t){
   return sc;
 }
 function parseAutoBest(t){
+  /* Word「单个文件网页」/ MHTML（.doc / .mht）优先锁定：
+     这类文件带 MIME 头或 _nickname 标签，若放去和其它纯文本格式一起打分，
+     MIME 头里的 "Content-Type: multipart/related" 会被「名字：正文」解析器
+     当成说话人抢走整篇，正文覆盖率虚高、人名全变成元数据词。
+     与下面的 JSON / QQ 同理：命中特征直接锁定，不参与打分竞争。 */
+  const mhtmlLike=(/^\s*MIME-Version\s*:/i.test(t)&&/multipart\//i.test(String(t).slice(0,1200)))
+    ||/class="[^"]*(?:_nickname|list-item)"/i.test(String(t).slice(0,8000));
+  if(mhtmlLike){
+    let mi=null;try{mi=parseByFormat(t,"mhtml",true)}catch(e){}
+    if(mi&&mi.length)return {items:mi,id:"mhtml",fallback:false,score:999};
+  }
   /* 结构化数据优先：合法 JSON 且带 items 数组时直接按海豹 JSON 处理，
      否则 JSON 里的 ":" 会被「名字：正文」解析器误当成说话人分隔符抢走。 */
   if(/^\s*\{[\s\S]*"items"\s*:/.test(t)){
@@ -861,6 +999,7 @@ function parseByFormat(text,fmt,noFallback){
   const mk=makeParsedItem;
   const out=[];
   if(fmt==="auto")return parseAutoBest(t).items;
+  if(fmt==="mhtml")return parseMhtml(t);
   if(fmt==="sealdice"||(fmt==="auto"&&/^\s*\{[\s\S]*"items"\s*:/.test(t))){
     try{const o=JSON.parse(t);if(o.items)return normalizeSealItems(o)}catch(e){}
   }
@@ -1921,10 +2060,10 @@ import:()=>'<h3>导入 Log</h3><p class="sub">支持直接加载染色器链接�
   '<div class="sec"><div class="sec-t">方式二 · 粘贴文本 / API 响应</div>'+
   '<div class="grid2"><div class="field"><label>识别格式</label><select data-chg="importFormat">'+IMPORT_FORMATS.map(([v,l])=>'<option value="'+v+'" '+(S.importFormat===v?"selected":"")+'>'+l+'</option>').join("")+'</select></div>'+
   '<div class="field"><label>导入方式</label><select data-chg="importMode">'+[["append","追加到当前"],["overwrite","覆盖当前"],["newdoc","加入拼接池"]].map(([v,l])=>'<option value="'+v+'" '+(S.importMode===v?"selected":"")+'>'+l+'</option>').join("")+'</select></div></div>'+
-  '<div class="field"><textarea id="pasteText" placeholder="粘贴 log 文本（QQ导出 / 染色器导出 / 已染色 / 海豹编辑器 / Dice! / SinaNya / FVTT / 海豹JSON / 纯文本），或直接粘贴 load_data 接口返回的 JSON…"></textarea></div>'+
+  '<div class="field"><textarea id="pasteText" placeholder="粘贴 log 文本（QQ导出 / 染色器导出 / 已染色 / 海豹编辑器 / Dice! / SinaNya / FVTT / 海豹JSON / MHTML网页存档 / 纯文本），或直接粘贴 load_data 接口返回的 JSON…"></textarea></div>'+
   '<div class="row"><button class="btn primary grow" data-act="parsePaste">解析并导入</button>'+
-  '<button class="btn" data-act="pickFile">上传文件</button><input type="file" id="fileInput" accept=".txt,.json,.log,.md,.html,.htm" multiple></div>'+
-  '<div class="hint" style="margin-top:6px">可一次选多个文件，按文件名排序合并；每个文件单独识别并在上方列出结果。认不出格式的文件会标红，可手动选「识别格式」再点「解析并导入」。</div></div>'+
+  '<button class="btn" data-act="pickFile">上传文件</button><input type="file" id="fileInput" accept=".txt,.json,.log,.md,.html,.htm,.doc,.mht,.mhtml" multiple></div>'+
+  '<div class="hint" style="margin-top:6px">可一次选多个文件，按文件名排序合并；每个文件单独识别并在上方列出结果。认不出格式的文件会标红，可手动选「识别格式」再点「解析并导入」。<br><b>Word「单个文件网页」.doc / .mht 可直接上传</b>，会自动解包并还原人名、多行正文；图片变成 [图片] 占位，导出时勾选「只保留已替换的图片」即可不输出。旧版二进制 .doc 请先另存为 .txt 或网页存档。</div></div>'+
   '<div class="sec"><div class="sec-t">当前</div><div class="hint">主文档 '+S.items.length+' 条 · 拼接池 '+S.docs.length+' 个文档</div></div>',
 
 merge:()=>'<h3>拼接 Log</h3><p class="sub">换骰子、分段记录时，直接贴链接把多个 log 排好先后，预览后一键合并；也可以在「导入 Log」里选「加入拼接池」。</p>'+
@@ -2131,7 +2270,7 @@ PANELS.volumes=()=>'<h3>分页 / 素材页</h3><p class="sub">顶部是一排「
   '<div class="field"><label>名字</label><input type="text" id="volName" placeholder="留空自动用文件名 / 链接命名"></div>'+
   '<div class="field"><label>粘贴 log 文本</label><textarea id="volText" placeholder="粘贴任意导出格式（QQ / 染色器 / 已染色 / 海豹 / 纯文本），或点下面上传文件"></textarea></div>'+
   '<div class="row"><button class="btn primary grow" data-act="volAdd">用文本添加</button>'+
-  '<button class="btn" data-act="volPickFile">上传文件</button><input type="file" id="volFile" accept=".txt,.json,.log,.md,.html,.htm" multiple></div>'+
+  '<button class="btn" data-act="volPickFile">上传文件</button><input type="file" id="volFile" accept=".txt,.json,.log,.md,.html,.htm,.doc,.mht,.mhtml" multiple></div>'+
   '<div class="row" style="margin-top:8px"><input type="text" id="volLink" class="grow" placeholder="或填染色器链接 http://log.weizaima.com/?key=…#密码">'+
   '<button class="btn" data-act="volAddLink">用链接添加</button></div>'+
   '<div class="hint" style="margin-top:6px">链接走染色器接口，和「导入 Log」一样需要联网；文本 / 文件按现有格式自动识别。<b>名字留空时会自动用文件名 / 链接命名</b>；添加后顶部立刻多一个标签，并自动切过去查看。<b>一次可传多个文件，每个文件各成一个分页</b>。</div></div>'+
@@ -3043,6 +3182,7 @@ function openRowMenu(id){
 
 /* ===================== 行为分发 ===================== */
 const ACT = {
+copyQQ:()=>copyText("309219549","QQ 号已复制"),
 tab:(el)=>setTab(el.dataset.v),
 mode:(el)=>{commitAllEdits();S.mode=el.dataset.v;
   if(S.mode==="delete"&&S.tab!=="delete"){S.tab="delete";renderNav()}
