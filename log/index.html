@@ -94,7 +94,8 @@ input[type=file]{display:none}
 .btn.block{width:100%;justify-content:center}
 .btn.on{background:var(--brand);border-color:var(--brand);color:#fff}
 .btn[disabled]{opacity:.45;cursor:not-allowed}
-.btn.undo-btn[disabled]:hover{border-color:var(--line);color:var(--ink2);background:var(--panel2)}
+.btn.undo-btn.off{opacity:.5}          /* 空栈只淡化，不禁用：按钮始终可点 */
+.btn.undo-btn.off:hover{opacity:.85}
 .chip{display:inline-flex;align-items:center;gap:5px;padding:3px 8px;border-radius:20px;
   background:var(--panel2);border:1px solid var(--line);font-size:11px;color:var(--ink2)}
 .chip .x{cursor:pointer;color:var(--muted);font-weight:700}
@@ -605,8 +606,15 @@ function pushUndo(label){
   while(S.undo.length>maxSteps)S.undo.shift(); S.redo=[];
   updateUndoButtons();
 }
+/* 连续同类「点选 / 标记」合并成一步：第一次点选记一份「改动前」快照，
+   后续连续点选不再新增栈项、也不清 redo；撤回一次即整批撤销，不刷屏、不误清反撤回机会。
+   标签不同的操作（如之后又改了色）会另起一步，撤回时逐层回退，符合直觉。 */
+function pushUndoMerge(label){
+  if(S.undo.length&&S.undo[S.undo.length-1].label===label)return;
+  pushUndo(label);
+}
 function doUndo(){
-  const u=S.undo.pop(); if(!u){toast("没有可撤回的操作");return}
+  const u=S.undo.pop(); if(!u){toast("暂无可撤回的操作 · 先做一个改动（导入 / 删除 / 排版 / 点选 / 标记）");return}
   S.redo.push(Object.assign({label:u.label},snap()));
   applySnap(u);refresh(true);toast("已撤回："+u.label+"（选择/标记状态一并保留）· 点「反撤回」可改回来","ok");
 }
@@ -623,10 +631,12 @@ function updateUndoButtons(){
   const u=$("#btnUndo"),r=$("#btnRedo");if(!u||!r)return;
   const us=S.undo||[],rs=S.redo||[];
   const ul=us.length?us[us.length-1].label:"",rl=rs.length?rs[rs.length-1].label:"";
-  u.disabled=!us.length;
-  u.title=us.length?"撤回：「"+ul+"」（共 "+us.length+" 步 · Ctrl+Z）":"没有可撤回的操作 · 仅当前会话有效";
-  r.disabled=!rs.length;
-  r.title=rs.length?"反撤回：「"+rl+"」（共 "+rs.length+" 步 · Ctrl+Y / Ctrl+Shift+Z）":"没有可反撤回的操作 · 先点「撤回」；仅当前会话有效，刷新后清空";
+  /* 不做 disabled：空栈时按钮也要能点。否则「多选点选 / 删除标记」这类原本不入栈的动作
+     之后，用户看到一整排灰按钮会以为撤回功能坏了。改成淡化 + tooltip 说明，点了给明确提示。 */
+  u.classList.toggle("off",!us.length);u.disabled=false;
+  r.classList.toggle("off",!rs.length);r.disabled=false;
+  u.title=us.length?"撤回：「"+ul+"」（共 "+us.length+" 步 · Ctrl+Z）":"暂无可撤回的操作 · 做一个改动（导入 / 删除 / 排版 / 点选 / 标记）后即可撤回";
+  r.title=rs.length?"反撤回：「"+rl+"」（共 "+rs.length+" 步 · Ctrl+Y / Ctrl+Shift+Z）":"暂无可反撤回的操作 · 先点「撤回」；刷新页面后撤回栈会清空";
 }
 
 /* ===================== 导入 / 解析 ===================== */
@@ -1986,7 +1996,7 @@ delete:()=>'<h3>删除模式</h3><p class="sub">点左侧「删除模式」即�
   '<button class="btn danger block" style="margin-top:8px" data-act="delConfirm">一键确认删除</button>'+
   '<div class="grid2" style="margin-top:8px"><button class="btn" data-act="delInvert">反选标记</button>'+
   '<button class="btn" data-act="delClear">清空标记</button></div></div>'+
-  '<div class="sec"><div class="hint">删除后数据进入撤回栈（最多 15 步），点右上角「撤回」即可恢复，并保留当时被标记 / 被选中的状态；撤回后点「反撤回」可再改回来（一旦做了新操作，反撤回机会就会清空）。切到别的面板会自动退出标记状态。</div></div>'+
+  '<div class="sec"><div class="hint">删除 / 点选 / 标记等改动都会进入撤回栈（最多 15 步，连续点选合并成一步），点右上角「撤回」即可恢复，并保留当时被标记 / 被选中的状态；撤回后点「反撤回」可再改回来（一旦做了新操作，反撤回机会就会清空）。切到别的面板会自动退出标记状态。</div></div>'+
   '<div class="sec"><div class="sec-t">过滤后的无内容行</div>'+
   '<div class="hint">按当前过滤状态判断：仍可见、但既没有文字、也没有可见图片的行。典型是开了「图片 / 表情包不显示」后只剩图的行 / 只有「回复」标记没有正文的行 / 空白行。已被整行过滤隐藏的不算。</div>'+
   emptyRowsHtml()+'</div>',
@@ -3094,7 +3104,7 @@ batchRole:(el)=>{if(!S.selected.length){toast("请先选中行","err");return}
   refresh();toast("已标记 "+S.selected.length+" 行","ok")},
 batchClearCat:()=>{if(!S.selected.length){toast("请先选中行","err");return}
   V().forEach(it=>{if(S.selected.includes(it.id))it.cat=""});refresh();toast("已清除分类","ok")},
-selClear:()=>{S.selected=[];refresh(true);toast("已清空选择")},
+selClear:()=>{pushUndoMerge("清空选择");S.selected=[];refresh(true);toast("已清空选择 · 可点「撤回」恢复")},
 preset:(el)=>{const p=PRESETS.find(p=>p.id===el.dataset.v);if(!p)return;
   pushUndo("套用预设："+p.name);
   const inst={id:uid(),presetId:p.id,name:p.name,on:true};
@@ -3205,7 +3215,7 @@ delConfirm:()=>{if(!S.markDel.length){toast("还没有标记任何行","err");re
   pushUndo("确认删除 "+S.markDel.length+" 行");const ids=new Set(S.markDel);
   setV(V().filter(i=>!ids.has(i.id)));S.selected=S.selected.filter(id=>!ids.has(id));
   S.typoHits=null;refresh(true);toast("已删除，点「撤回」可恢复（含标记样式）","ok")},
-delInvert:()=>{const old=new Set(S.markDel);S.markDel=visibleItems().map(i=>i.id).filter(id=>!old.has(id));refresh(true)},
+delInvert:()=>{pushUndoMerge("反选标记");const old=new Set(S.markDel);S.markDel=visibleItems().map(i=>i.id).filter(id=>!old.has(id));refresh(true)},
 delClear:()=>{S.markDel=[];refresh(true)},
 delEmpty:()=>{
   const list=emptyAfterFilterItems();
@@ -3347,7 +3357,7 @@ findDelLines:()=>{const f=readFindForm();if(!f.q){toast("请输入查找词","er
   pushUndo("删除含「"+f.q+"」的行");setV(V().filter(i=>!ids.has(i.id)));
   S.markDel=S.markDel.filter(id=>!ids.has(id));S.selected=S.selected.filter(id=>!ids.has(id));
   S.typoHits=null;refresh(true);toast("已删除 "+ids.size+" 行，可撤回","ok")},
-findSelLines:()=>{const f=readFindForm();S.selected=matchedItems(f);refresh(true);toast("已选中 "+S.selected.length+" 行","ok")},
+findSelLines:()=>{const f=readFindForm();pushUndoMerge("选中匹配行");S.selected=matchedItems(f);refresh(true);toast("已选中 "+S.selected.length+" 行 · 可点「撤回」一键取消","ok")},
 imgPick:()=>$("#imgFile").click(),
 insertItem:()=>{
   const text=$("#insText").value.trim();if(!text){toast("请输入内容","err");return}
@@ -3371,6 +3381,7 @@ markOOC:(el)=>{const it=V().find(x=>x.id===el.dataset.id);if(!it)return;
   it.manualOOC=!isOOC(it);if(it.manualOOC)it.cat="";
   refresh();toast(it.manualOOC?"已手动归入场外":"已归入场内","ok")},
 rowCheck:(el)=>{const id=el.dataset.id;
+  pushUndoMerge(S.mode==="delete"?"删除标记":"多选选择");
   if(S.mode==="delete"){S.markDel=S.markDel.filter(x=>x!==id);if(el.checked)S.markDel.push(id)}
   else{S.selected=S.selected.filter(x=>x!==id);if(el.checked)S.selected.push(id)}
   refresh()},
@@ -3574,8 +3585,10 @@ $("#logBody").addEventListener("click",e=>{
   const id=line.dataset.id;
   if(S.mode==="drag"){return}
   if(S.mode==="delete"){
+    pushUndoMerge("删除标记");
     const i=S.markDel.indexOf(id);if(i>=0)S.markDel.splice(i,1);else S.markDel.push(id);refresh();
   }else if(S.mode==="select"){
+    pushUndoMerge("多选选择");
     const i=S.selected.indexOf(id);if(i>=0)S.selected.splice(i,1);else S.selected.push(id);refresh();
   }
 });
