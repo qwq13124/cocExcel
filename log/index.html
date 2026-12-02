@@ -42,10 +42,10 @@ button{cursor:pointer}
 .brand-mark::after{content:"";position:absolute;inset:7px;border:2px solid #fff;border-radius:3px;opacity:.92}
 .brand b{display:block;font-size:14px;letter-spacing:.3px;line-height:1.25}
 .brand small{display:block;color:var(--muted);font-size:10px;letter-spacing:.8px}
-.proj-name{background:transparent;border:1px solid transparent;border-radius:7px;padding:5px 9px;
-  min-width:150px;max-width:230px;font-weight:600;outline:none}
-.proj-name:hover{border-color:var(--line)}
-.proj-name:focus{border-color:var(--brand);background:var(--panel2)}
+.proj-name{background:var(--panel2);border:1px solid var(--line);border-radius:7px;padding:5px 9px;
+  min-width:150px;max-width:230px;font-weight:600;outline:none;cursor:text}
+.proj-name:hover{border-color:var(--brand)}
+.proj-name:focus{border-color:var(--brand);background:var(--panel);box-shadow:0 0 0 3px var(--brand-soft)}
 .contact{flex:0 0 auto;display:inline-flex;align-items:center;gap:4px;font-family:inherit;font-size:11px;line-height:1.2;
   color:var(--muted);background:var(--panel2);border:1px solid var(--line);border-radius:14px;
   padding:5px 10px;cursor:pointer;white-space:nowrap;transition:.15s}
@@ -224,6 +224,24 @@ input[type=file]{display:none}
 .empty b{display:block;color:var(--ink2);font-size:15px;margin-bottom:8px}
 .statusbar{flex:0 0 30px;display:flex;align-items:center;gap:14px;padding:0 16px;background:var(--panel);
   border-top:1px solid var(--line);color:var(--muted);font-size:11px}
+/* 分章节：目录面板 + 虚拟章节标题条（仅预览，不写进 items） */
+.chap-panel{border:1px solid var(--brand);border-left:4px solid var(--brand);border-radius:8px;
+  background:var(--brand-soft);padding:10px 12px;margin:0 0 10px;font-size:12px}
+.chap-panel-t{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px}
+.chap-list{max-height:210px;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:6px}
+.chap-row{display:flex;align-items:center;gap:6px;padding:3px 4px}
+.chap-no{width:20px;flex:0 0 20px;text-align:center;color:var(--muted);font-size:11px}
+.chap-name{flex:1;min-width:110px;padding:4px 8px;border:1px solid var(--line);border-radius:5px;
+  background:var(--panel2);font-size:12px;color:var(--ink);cursor:text}
+.chap-name:hover{border-color:var(--brand);background:var(--panel)}
+.chap-name::placeholder{color:var(--muted)}
+/* 目录行里的「跳转 / 删除」不用 22px 方形 mini：横排显示，避免两字上下叠 */
+.chap-row .mini{width:auto;min-width:32px;padding:0 6px;white-space:nowrap;font-size:10.5px}
+.chap-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px}
+.chap-arm{color:var(--brand-ink);font-weight:700}
+.chap-mark{display:flex;align-items:center;gap:10px;margin:12px 0 6px;padding:7px 11px;
+  border-left:3px solid var(--brand);background:var(--brand-soft);border-radius:0 6px 6px 0;font-size:12px}
+.chap-mark b{font-size:15px;color:var(--brand-ink)}
 /* 独立段标记（仅预览，导出不含） */
 .seg-mark{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:12px 0 7px;padding:7px 11px;border:1px dashed var(--brand);border-radius:8px;background:var(--brand-soft);font-size:11.5px;color:var(--brand-ink)}
 .seg-mark.end{margin:7px 0 14px;border-style:dotted}
@@ -252,7 +270,7 @@ input[type=file]{display:none}
 .tabbar .tb.on{background:var(--main);border-color:var(--line);color:var(--ink);font-weight:700}
 .tabbar .tb-ico{font-size:12px;color:var(--brand)}
 .tabbar .tb-nm{overflow:hidden;text-overflow:ellipsis}
-.tabbar .tb-f{flex:0 0 auto;font-size:10px;line-height:1;padding:2px 5px;border-radius:5px;background:var(--green-soft);color:var(--green);border:1px solid transparent}
+.tabbar .tb-f{flex:0 0 auto;font-size:10px;line-height:1;padding:2px 5px;border-radius:5px;background:var(--green-soft);color:var(--green);border:1px solid transparent;cursor:pointer}
 .tabbar .tb-f.solo{background:var(--amber-soft);color:var(--amber)}
 .tabbar .tb-f:hover{border-color:currentColor}
 .tabbar .tb-ar,.tabbar .tb-add{flex:0 0 auto;border:1px solid var(--line);background:var(--panel);border-radius:7px;padding:0 9px;font-size:12px;color:var(--ink2)}
@@ -278,9 +296,10 @@ input[type=file]{display:none}
 .rule-item.off{opacity:.5}
 .person-row .pn{flex:1;font-size:12px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* 人物名就地可改：平时看着像普通文字，悬停 / 聚焦才显出输入框，省掉一排额外控件 */
-.person-row .pn-edit{flex:1;min-width:56px;font-size:12px;font-weight:600;padding:3px 5px;border:1px solid transparent;background:transparent;border-radius:4px}
-.person-row .pn-edit:hover{border-color:var(--line);background:var(--panel)}
-.person-row .pn-edit:focus{outline:none;border-color:var(--brand);background:var(--panel)}
+.person-row .pn-edit{flex:1;min-width:56px;font-size:12px;font-weight:600;padding:4px 7px;
+  border:1px solid var(--line);background:var(--panel2);border-radius:5px;cursor:text}
+.person-row .pn-edit:hover{border-color:var(--brand);background:var(--panel)}
+.person-row .pn-edit:focus{outline:none;border-color:var(--brand);background:var(--panel);box-shadow:0 0 0 3px var(--brand-soft)}
 .person-row .cnt{color:var(--muted);font-size:10.5px}
 .doc-item .dn{flex:1;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .doc-item .dm{color:var(--muted);font-size:10.5px}
@@ -522,6 +541,7 @@ function defaultState(){
     dropUnreplacedImg:false,   /* 导出时只保留手动替换过的图片，其余图片码不输出 */
     volumes:[], pending:null, pickIds:[], viewVol:"main", volStart:null, volStartBase:null,   /* 分页：viewVol=唯一的「当前页」；volStart/volStartBase=当前段起点与段前基线；主页(最终稿)数据固定不走视图层 */
     segments:[],   /* 独立段：从分页插入主页的批次，各自一套排版规则 */
+    chapters:[],   /* 分章节：只记「起点行 id + 自定义名」，不往 items 里插实体行 */
     typoHits:null, lastReport:"",
     undo:[], redo:[], customPresets:[]
   };
@@ -532,7 +552,7 @@ const DISP_KEYS=["colonMode","nameBrackets","nameSpace","textColorFollow","color
 function pickDisp(){const o={};DISP_KEYS.forEach(k=>o[k]=S[k]);return o}
 function applyDisp(o){if(!o)return;DISP_KEYS.forEach(k=>{if(o[k]!==undefined)S[k]=o[k]})}
 let S = defaultState();
-let runtime = { panelTab:"import", typoRegex:null, typoLookup:new Map(), lastFocus:null, replaceTarget:null, lastRange:null, dragId:null, dragOverId:null, dragBefore:true };
+let runtime = { panelTab:"import", typoRegex:null, typoLookup:new Map(), lastFocus:null, replaceTarget:null, lastRange:null, dragId:null, dragOverId:null, dragBefore:true, chapterArmed:false };
 
 /* ===================== 通用工具 ===================== */
 const $ = (s,r=document)=>r.querySelector(s);
@@ -623,13 +643,13 @@ function snap(){
   return {vol:S.viewVol,items:clone(V()),persons:clone(S.persons),rules:clone(R()),categories:clone(S.categories),segments:clone(S.segments||[]),
     appliedPresets:clone(S.appliedPresets),activePreset:S.activePreset,
     markDel:clone(S.markDel),selected:clone(S.selected),page:S.page,
-    customPresets:clone(S.customPresets||[]),disp:pickDisp()};
+    customPresets:clone(S.customPresets||[]),chapters:clone(S.chapters||[]),disp:pickDisp()};
 }
 function applySnap(u){
   S.viewVol=u.vol||"main";S.activeVol=S.viewVol;setV(u.items);S.persons=u.persons;setR(u.rules||[]);S.categories=u.categories;S.segments=clone(u.segments||[]);
   S.appliedPresets=u.appliedPresets||[];S.activePreset=u.activePreset||null;
   S.markDel=u.markDel;S.selected=u.selected;S.page=u.page;S.typoHits=null;
-  S.customPresets=clone(u.customPresets||[]);applyDisp(u.disp);
+  S.customPresets=clone(u.customPresets||[]);S.chapters=clone(u.chapters||[]);applyDisp(u.disp);
 }
 function pushUndo(label){
   S.undo.push(Object.assign({label},snap()));
@@ -1425,12 +1445,12 @@ function renderFormatBar(){
     '<span class="fb-tip">用鼠标在正文里划选一段字 → 直接点上方按钮（可连续叠加）</span>';
 }
 function renderToolbar(){
-  const modes=[["browse","浏览"],["select","多选"],["delete","删除"],["edit","编辑"],["drag","拖拽排序"]];
+  const modes=[["browse","浏览"],["select","多选"],["delete","删除"],["edit","编辑"],["drag","拖拽排序"],["chapter","章节"]];
   const {total}=pageItems();const pages=Math.max(1,Math.ceil(total/S.pageSize));
   if(S.page>pages)S.page=pages;
   $("#toolbar").innerHTML=
     '<div class="seg">'+modes.map(([v,l])=>'<button class="'+(S.mode===v?"on":"")+'" data-act="mode" data-v="'+v+'">'+l+'</button>').join("")+'</div>'+
-    '<span class="hint" style="white-space:nowrap">模式：'+({browse:"点选文字可局部排版",select:"点击行可批量选择",delete:"点击行标记待删除",edit:"可直接修改正文（Enter 换行）",drag:"按住行首手柄拖动，放到目标行上/下半区决定插到前面还是后面"}[S.mode])+'</span>'+
+    '<span class="hint" style="white-space:nowrap">模式：'+({browse:"点选文字可局部排版",select:"点击行可批量选择",delete:"点击行标记待删除",edit:"可直接修改正文（Enter 换行）",drag:"按住行首手柄拖动，放到目标行上/下半区决定插到前面还是后面",chapter:"目录在上方：点「＋ 插入章节」再点一行设起点；章节名在目录的灰框里改"}[S.mode])+'</span>'+
     '<div class="sp"></div>'+
     '<select data-chg="pageSize">'+[100,200,300,500,1000].map(n=>'<option value="'+n+'" '+(S.pageSize===n?"selected":"")+'>每页 '+n+' 条</option>').join("")+'</select>'+
     '<input type="text" id="quickFind" placeholder="快速定位文字…" data-chg="quickFind">'+
@@ -1503,11 +1523,13 @@ function renderLog(){
     renderStatus();return;
   }
   const vname=S.viewVol==="main"?"主页（最终稿）":((currentVol()&&currentVol().name)||"主页");
-  const head=pendingBarHtml()+pickBar+'<div class="log-title">'+esc(vname)+' · '+esc(S.name)+' · 共 '+V().length+' 条 · 当前显示 '+total+' 条'+(S.typoHits?' · 错别字高亮已开启':'')+'</div>';
+  const head=pendingBarHtml()+pickBar+chapterPanelHtml()+'<div class="log-title">'+esc(vname)+' · '+esc(S.name)+' · 共 '+V().length+' 条 · 当前显示 '+total+' 条'+(S.typoHits?' · 错别字高亮已开启':'')+'</div>';
   const bounds=segBounds();
+  const chapMap={};if(S.viewVol==="main")chapterList().forEach(c=>{(chapMap[c.itemId]=chapMap[c.itemId]||[]).push(c)});
   $("#logBody").innerHTML=head+(list.length?list.map(it=>{
     const b=it.seg?bounds[it.seg]:null;
-    return (b&&b.first===it.id?segMarkBefore(it):"")+renderLine(it)+(b&&b.last===it.id?segMarkAfter(it):"");
+    const cm=(chapMap[it.id]||[]).map(chapMarkHtml).join("");
+    return cm+(b&&b.first===it.id?segMarkBefore(it):"")+renderLine(it)+(b&&b.last===it.id?segMarkAfter(it):"");
   }).join(""):'<div class="empty">本页没有可见内容（可能被过滤掉了）</div>')+volFabHtml();
   bindImgErrors();
   if(S.typoHits&&S.typo.visible)applyTypoHighlights();
@@ -1653,7 +1675,7 @@ function renderTabbar(){
     const solo=v.follow===false;
     return '<div class="tb '+(S.viewVol===v.id?"on":"")+'" data-act="tabSwitch" data-v="'+esc(v.id)+'" title="'+esc(v.name)+' · 点此查看并挑选这一页">'+
       '<span class="tb-nm">'+esc(v.name)+'</span>'+
-      '<span class="tb-f '+(solo?"solo":"")+'" data-act="tabFollow" data-id="'+esc(v.id)+'" title="'+(solo?"独立排版：点此改回跟随主页":"跟随主页排版：点此改为独立排版")+'">'+(solo?"独":"随")+'</span></div>';
+      '<span class="tb-f '+(solo?"solo":"")+'" data-act="tabFollow" data-id="'+esc(v.id)+'" title="'+(solo?"当前「独立排版」：点这里改回跟随主页美化":"当前「跟随主页排版」：点这里改为这一页独立排版")+'">'+(solo?"独":"随")+'</span></div>';
   }).join("");
   el.innerHTML='<button class="tb-ar" data-act="tabScroll" data-v="-1" title="向左滚动">◀</button>'+
     '<div class="tb-scroll" id="tbScroll">'+main+vols+'</div>'+
@@ -2082,8 +2104,8 @@ merge:()=>'<h3>拼接 Log</h3><p class="sub">换骰子、分段记录时，直�
   '<button class="btn primary grow" data-act="mergeConfirm">确认拼接</button></div></div>',
 
 roles:()=>'<h3>角色 / 分类</h3><p class="sub">标记谁是 KP、谁是 PL、谁是骰子；把忘记加括号的场外发言手动归类；新建自定义分类单独操控。</p>'+
-  '<div class="sec"><div class="sec-t">人物（点名字可直接改名）</div>'+personRows()+
-  '<div class="hint" style="margin-top:6px">点上面的名字直接改「显示名」：预览、DOC / DOCX、TXT 等成品导出都用新名；原始 log、JSON 备份与 <b>person:</b> 规则目标保留原名，规则不会失效。填回原名或留空即恢复。</div>'+
+  '<div class="sec"><div class="sec-t">人物（灰框里改名 / 下拉标身份）</div>'+personRows()+
+  '<div class="hint" style="margin-top:6px"><b>每行左边的灰框点一下就能改「显示名」</b>：预览、DOC / DOCX、TXT 等成品导出都用新名；原始 log、JSON 备份与 <b>person:</b> 规则目标保留原名，规则不会失效。填回原名或留空即恢复。</div>'+
   '<button class="btn sm block" data-act="personAliasClear" style="margin-top:8px">全部恢复原名</button>'+
   '<div class="hint" style="margin-top:6px">「版」把该人物设为排版目标，可单独改对齐 / 颜色 / 字号。</div></div>'+
   '<div class="sec"><div class="sec-t">自定义分类</div>'+catChips()+
@@ -2618,6 +2640,72 @@ function exportDroppedStats(){
   }
   return {codes,rows};
 }
+
+/* ===== 分章节 =====
+   章节只记「起点行 id + 自定义名」，不往 S.items 里插实体行（虚拟标题条只在渲染时拼），
+   所以不改 log 内容、不影响条数统计 / 过滤 / 撤回。顺序按起点行在 S.items 里的位置排，
+   默认名「第 N 章」只在 name 为空时生成 —— 用户改成「序章」后不会被自动覆盖。 */
+function cnNum(n){
+  const d="零一二三四五六七八九";
+  if(n<10)return d[n];
+  if(n<20)return "十"+(n%10?d[n%10]:"");
+  if(n<100)return d[Math.floor(n/10)]+"十"+(n%10?d[n%10]:"");
+  return String(n);
+}
+function chapterList(){
+  const base=S.items,arr=[];
+  (S.chapters||[]).forEach(c=>{
+    const idx=base.findIndex(x=>x.id===c.itemId);
+    if(idx<0)return;
+    arr.push({id:c.id,itemId:c.itemId,name:c.name||"",idx});
+  });
+  arr.sort((a,b)=>a.idx-b.idx);
+  arr.forEach((c,i)=>{c.no=i+1;c.title=c.name||("第"+cnNum(i+1)+"章")});
+  return arr;
+}
+/* 导出用：按导出后的可见行重新定位章节起点（起点行被过滤时，标题落到其后第一条可见行前），
+   并给能定位到的章节重新连续编号，避免目录出现「第一章、第三章」这种断号。 */
+function chapterExport(items){
+  const base=S.items,pos=new Map(base.map((x,i)=>[x.id,i]));
+  const marks={},list=[];
+  chapterList().forEach(c=>{
+    let target=null;
+    for(const it of items){const gi=pos.get(it.id);if(gi!=null&&gi>=c.idx){target=it;break}}
+    if(!target)return;
+    const n=list.length+1,e=Object.assign({},c,{no:n,title:c.name||("第"+cnNum(n)+"章")});
+    list.push(e);(marks[target.id]=marks[target.id]||[]).push(e);
+  });
+  return {list,marks};
+}
+function chapterPanelHtml(){
+  if(S.mode!=="chapter")return "";
+  if(S.viewVol!=="main")return '<div class="chap-panel"><b>目录 · 章节模式</b><div class="hint">章节只作用于主页，请先点顶部「主页」标签。</div></div>';
+  const list=chapterList();
+  return '<div class="chap-panel">'+
+    '<div class="chap-panel-t"><b>目录 · 章节模式</b><span class="hint">共 '+list.length+' 章 · 导出时目录单独占第一页，DOCX 里可点击跳转</span></div>'+
+    '<div class="chap-list">'+(list.length?list.map(c=>
+      '<div class="chap-row"><span class="chap-no">'+c.no+'</span>'+
+      '<input class="chap-name" data-chg="chapterName" data-id="'+esc(c.id)+'" value="'+esc(c.title)+'" placeholder="第 N 章" title="点这里改章节名；留空恢复默认「第 N 章」">'+
+      '<button class="mini" data-act="chapterGo" data-id="'+esc(c.itemId)+'" title="跳到这一章的起点">跳转</button>'+
+      '<button class="mini" data-act="chapterDel" data-id="'+esc(c.id)+'" title="删除这一章">删除</button>'+
+      '<span class="hint">起点第 '+(c.idx+1)+' 条</span></div>').join(""):
+      '<div class="hint" style="padding:6px 4px"><b>第一步</b>：点下方「＋ 插入章节」 → <b>第二步</b>：点 log 里任意一行，把它设为这一章的起点。<br>建好后回到这里，在灰框里改章节名。</div>')+'</div>'+
+    '<div class="chap-actions"><button class="btn sm primary" data-act="chapterArm">＋ 插入章节</button>'+
+      (runtime.chapterArmed?'<button class="btn sm" data-act="chapterArmCancel">取消放置</button><span class="chap-arm">现在点击 log 里任意一行 → 设为新章节起点</span>':'')+
+      '<span class="hint">默认「第一章 / 第二章…」按 log 前后位置排；改名后不会被覆盖</span></div></div>';
+}
+function chapMarkHtml(c){
+  return '<div class="chap-mark"><b>'+esc(c.title)+'</b><span class="hint">章节起点 · 改名字点上方「目录」里的灰框 · 导出时生成 Word 标题与目录书签</span></div>';
+}
+function chapterAddAt(itemId){
+  if(S.viewVol!=="main"){toast("章节只作用于主页","err");return}
+  if((S.chapters||[]).some(c=>c.itemId===itemId)){toast("这一行已经是章节起点了","err");return}
+  pushUndo("插入章节");
+  S.chapters.push({id:uid(),itemId,name:""});
+  runtime.chapterArmed=false;
+  refresh(true);
+  toast("已插入章节，可在上方目录里改名","ok");
+}
 function exportItems(){
   const list=visibleItems(S.items);
   return S.dropUnreplacedImg?list.filter(it=>!exportDropEmptyLine(it)):list;
@@ -2644,7 +2732,12 @@ const EXPORT_CSS='body{font-family:system-ui,-apple-system,"PingFang SC","Micros
 '.l.name-block{display:block}.l.name-block .meta{display:block;width:auto}.l.name-block .m{display:block;margin-left:0}'+
 '.l.name-split .meta{flex:0 0 var(--name-w,10em);width:var(--name-w,10em);display:inline-flex;flex-wrap:wrap;align-content:flex-start;gap:0 5px}'+
 '.l.name-split .m{border-left:1px solid #b7bfd4;padding-left:18px}'+
-'.l.split-solid .m{border-left-color:#6b7280}.l.split-brand .m{border-left:2px solid #5165e8}';
+'.l.split-solid .m{border-left-color:#6b7280}.l.split-brand .m{border-left:2px solid #5165e8}'+
+'.chap-toc{margin:0 0 18px;padding:0 0 12px;border-bottom:1px solid #e3e6ef}'+
+'.chap-toc h2{border:none;font-size:18px;margin:0 0 8px}'+
+'.chap-toc-i{margin:3px 0;font-size:14px}.chap-toc-i a{color:#0563c1;text-decoration:underline}'+
+'.chap-h{font-size:18px;border:none;margin:18px 0 8px;break-after:avoid}'+
+'.chap-pagebreak{page-break-after:always;break-after:page}';
 /* Word 打开 HTML 版 .doc 时不支持 flexbox，也不认 white-space:pre-wrap。
    原来 .m 是 <span>，靠 .l{display:flex} 才成为块级；Word 里退回 inline，
    text-align / text-indent / margin-left 全部失效 → 「预览对、导出错」。
@@ -2656,10 +2749,15 @@ const EXPORT_DOC_CSS =
   'td{font-size:10.5pt;line-height:1.5;vertical-align:top;border:none;padding:1pt 2pt 2pt}'+
   'td p,td div{margin:0;padding:0}'+
   'img{max-width:320px;height:auto}'+
-  '@page{size:A4;margin:1.8cm}';
+  '@page{size:A4;margin:1.8cm}'+
+  '.chap-toc{margin:0 0 18pt;padding:0 0 12pt;border-bottom:1px solid #cccccc}'+
+  '.chap-toc h2{border:none;font-size:14pt;margin:0 0 8pt}'+
+  '.chap-toc-i{margin:3pt 0;font-size:11pt}.chap-toc-i a{color:#0563C1;text-decoration:underline}'+
+  '.chap-h{font-size:14pt;border:none;margin:14pt 0 8pt;page-break-after:avoid}';
 function exportLineDoc(it,nameW){
   const st=styleFor(it),ba=st.classes.includes("body-align"),
     nb=st.classes.includes("name-block"),sp=!!st.splitLine;
+  const op=dimOpacity(st);
   const tm=S.filters.timeHide?"":(S.filters.yearHide?fmtTime(it.time,false):fmtTime(it.time,true));
   let content=msgHtml(it,true);
   content=content.replace(/contenteditable="[^"]*"/g,"").replace(/\sdata-editmsg="[^"]*"/g,"")
@@ -2668,13 +2766,15 @@ function exportLineDoc(it,nameW){
   const pb=st.line.marginBottom?'padding-bottom:'+st.line.marginBottom+';':'';
   const bd=st.line.borderLeft?'border-left:'+st.line.borderLeft+';':'';
   const dv=st.classes.includes("divider")?'border-bottom:1px solid #e3e6ef;':'';
-  const dim=(isOOC(it)&&!st.msg.color)?'color:#8b90a0;':'';
+  /* 淡化优先级高于「场外固定灰字」：按实际前景色混白，档位 78/55/38 才区分得开 */
+  const dim=op?'color:#'+dimHex(docxHex(st.msg.color)||(isOOC(it)?"8B90A0":"232838"),op)+';'
+    :((isOOC(it)&&!st.msg.color)?'color:#8b90a0;':'');
   const dice=guessRole(it)==="dice"?'font-family:Consolas,monospace;'+(st.msg.fontSize?'':'font-size:9pt;'):'';
   /* 整块右移：Word 对 div/table 的 margin-left 不稳，放到第一列的 padding-left 最可靠 */
   const whole=st.rowAlign;   /* 整行对齐：表格整体靠右 / 居中，名字列也跟着对齐 */
-  const metaCss='white-space:nowrap;font-size:10.5pt;vertical-align:top;padding:1pt 2pt 2pt 2pt;'+
+  const metaCss=cssJoin('white-space:nowrap;font-size:10.5pt;vertical-align:top;padding:1pt 2pt 2pt 2pt;'+
     ((ba||sp)?'width:'+nameW+';':'')+(st.line.marginLeft?'padding-left:'+st.line.marginLeft+';':'')+
-    (whole?'text-align:'+whole+';':'')+bg+pb+bd+dv;
+    (whole?'text-align:'+whole+';':''),docDimStyle(null,"232838",op))+bg+pb+bd+dv;
   const mStyle=Object.assign({fontSize:"10.5pt",lineHeight:"1.5"},st.msg);
   /* 正文右移（名字不动）：Word 对 td 的 margin-left 不稳，转成第二列的 padding-left 最可靠；
      第一列（名字）不加，这样名字仍留在左边原位 */
@@ -2684,11 +2784,11 @@ function exportLineDoc(it,nameW){
        整行对齐时反过来：表格不能占满，名字和正文要一起缩到右侧 */
     ';vertical-align:top;padding:1pt 2pt 2pt 2pt;white-space:normal;'+(whole?'':'width:100%;')+(mShift?'padding-left:'+mShift+';':'')+
     (sp?'border-left:1px solid #888888;padding-left:20pt;':'')+dim+dice+bg+pb+dv;
-  const meta='<span style="'+styleStr(st.time)+'">'+esc(tm)+'</span>'+
+  const meta='<span style="'+cssJoin(styleStr(st.time),docDimStyle(st.time&&st.time.color,"232838",op))+'">'+esc(tm)+'</span>'+
     (!nb&&st.name.display==="block"?'<br>':'')+
-    '<span style="'+styleStr(st.name)+'">'+esc(nameLabel(it))+(wantColon(it)?'':nameGapHtml(it))+'</span>'+
-    ((!S.filters.userIdHide&&it.uid)?'<span style="'+styleStr(st.uid)+';font-size:7.5pt;color:#aaa">('+esc(it.uid)+')</span>':'')+
-    (wantColon(it)?'<span style="'+nameInlineStyle(st,nameFontPt(st))+'">：'+nameGapHtml(it)+'</span>':'');
+    '<span style="'+cssJoin(styleStr(st.name),docDimStyle(st.name&&st.name.color,"232838",op))+'">'+esc(nameLabel(it))+(wantColon(it)?'':nameGapHtml(it))+'</span>'+
+    ((!S.filters.userIdHide&&it.uid)?'<span style="'+cssJoin(cssJoin(styleStr(st.uid),'font-size:7.5pt;color:#aaa'),docDimStyle(st.uid&&st.uid.color,"AAAAAA",op))+'">('+esc(it.uid)+')</span>':'')+
+    (wantColon(it)?'<span style="'+cssJoin(nameInlineStyle(st,nameFontPt(st)),docDimStyle(st.name&&st.name.color,"232838",op))+'">：'+nameGapHtml(it)+'</span>':'');
   const tableOpen=whole
     ? '<table align="'+(whole==="right"?"right":"center")+'" style="width:auto;border-collapse:collapse;border:none;margin:0;padding:0">'
     : '<table style="width:100%;border-collapse:collapse;border:none;margin:0;padding:0">';
@@ -2698,14 +2798,17 @@ function exportLineDoc(it,nameW){
   return tableOpen+'<tr><td style="'+metaCss+'">'+meta+'</td><td style="'+msgCss+'">'+content+'</td></tr></table>';
 }
 function exportHtml(standalone){
-  const items=exportItems();
-  const body='<h2>'+esc(S.name)+'</h2>\n'+items.map(exportLineHtml).join("\n");
+  const items=exportItems(),ce=chapterExport(items);
+  const toc=ce.list.length?'<div class="chap-toc"><h2>目录</h2>'+ce.list.map(c=>'<div class="chap-toc-i"><a href="#chap_'+c.no+'">'+esc(c.title)+'</a></div>').join("")+'</div><div class="chap-pagebreak"></div>':"";
+  const body='<h2>'+esc(S.name)+'</h2>\n'+toc+items.map(it=>(ce.marks[it.id]||[]).map(c=>'<h2 class="chap-h" id="chap_'+c.no+'">'+esc(c.title)+'</h2>').join("")+exportLineHtml(it)).join("\n");
   if(!standalone)return body;
   return '<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><title>'+esc(S.name)+'</title><style>'+EXPORT_CSS+'</style></head><body style="--name-w:'+nameColWidth()+'">'+body+'</body></html>';
 }
 function exportDoc(){
   const nameW=(parseFloat(nameColWidth())*10.5).toFixed(1)+"pt";   /* em → 五号字下的 pt */
-  const body='<h2>'+esc(S.name)+'</h2>\n'+exportItems().map(it=>exportLineDoc(it,nameW)).join("\n");
+  const items=exportItems(),ce=chapterExport(items);
+  const toc=ce.list.length?'<div class="chap-toc"><h2>目录</h2>'+ce.list.map(c=>'<div class="chap-toc-i"><a href="#chap_'+c.no+'">'+esc(c.title)+'</a></div>').join("")+'</div><div style="page-break-before:always"></div>':"";
+  const body='<h2>'+esc(S.name)+'</h2>\n'+toc+items.map(it=>(ce.marks[it.id]||[]).map(c=>'<h2 class="chap-h"><a name="chap_'+c.no+'"></a>'+esc(c.title)+'</h2>').join("")+exportLineDoc(it,nameW)).join("\n");
   return '<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word"><head><meta charset="UTF-8"><meta http-equiv="Content-Type" content="text/html; charset=utf-8">'+
     '<!--[if gte mso 9]><xml><w:WordDocument><w:View>Print</w:View><w:Zoom>100</w:Zoom><w:DoNotOptimizeForBrowser/></w:WordDocument></xml><![endif]-->'+
     '<style>'+EXPORT_DOC_CSS+'</style></head><body style="font-size:10.5pt">'+body+'</body></html>';
@@ -2765,9 +2868,37 @@ const DOCX_STYLES='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'+
   '<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:eastAsia="宋体" w:hAnsi="Calibri"/><w:sz w:val="21"/><w:szCs w:val="21"/></w:rPr></w:rPrDefault>'+
   '<w:pPrDefault><w:pPr><w:spacing w:line="300" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>'+
   '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:rPr><w:sz w:val="21"/></w:rPr></w:style>'+
-  '<w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:basedOn w:val="Normal"/><w:rPr><w:b/><w:sz w:val="26"/></w:rPr></w:style></w:styles>';
+  '<w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:basedOn w:val="Normal"/><w:rPr><w:b/><w:sz w:val="26"/></w:rPr></w:style>'+
+  '<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="240" w:after="120"/><w:outlineLvl w:val="0"/></w:pPr><w:rPr><w:b/><w:sz w:val="32"/></w:rPr></w:style>'+
+  '<w:style w:type="character" w:styleId="Hyperlink"><w:name w:val="Hyperlink"/><w:rPr><w:color w:val="0563C1"/><w:u w:val="single"/></w:rPr></w:style></w:styles>';
 function docxEsc(s){return String(s==null?"":s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&apos;")}
 function docxHex(c){const m=/^#([0-9a-fA-F]{6})$/.exec(String(c||""));return m?m[1].toUpperCase():""}
+/* Word / OOXML 的文字没有「透明度」属性，w:color 只能是不透明色值，
+   浏览器里的 CSS opacity 写进 .doc/.docx 也不会被 Word 识别。
+   这里把淡化换算成「白底上按不透明度混白」的等效颜色：
+   result = 255 + (原色 - 255) * opacity，0.38 就只剩 38% 浓度。
+   预览 / HTML 导出仍用原生 opacity，只有 DOC / DOCX 走这条等效路径。 */
+function dimHex(hex,op){
+  const v=parseFloat(op),h=String(hex||"").replace(/^#/,"");
+  if(!isFinite(v)||v<=0||v>=1||!/^[0-9a-fA-F]{6}$/.test(h))return h.toUpperCase();
+  const ch=i=>{const c=parseInt(h.slice(i,i+2),16);return Math.round(255+(c-255)*v).toString(16).padStart(2,"0")};
+  return (ch(0)+ch(2)+ch(4)).toUpperCase();
+}
+function dimOpacity(st){const v=parseFloat(st&&st.line&&st.line.opacity);return isFinite(v)&&v>0&&v<1?v:0}
+/* DOC 版：给每个 span 追加一条覆盖用的 color（内联样式后者优先），
+   没设颜色时按 defHex 兜底，保证名字 / 时间 / 账号 / 正文整行一起淡。 */
+function docDimStyle(colorVal,defHex,op){
+  if(!op)return "";
+  return "color:#"+dimHex(docxHex(colorVal)||defHex,op)+";";
+}
+/* 把追加声明安全拼到已有 style 后面：styleStr() 末尾常没有分号，
+   直接拼会变成 "font-weight:400color:#XXXXXX" 这种非法 CSS，字重和颜色一起失效。
+   已有内容为空时不留前导分号，避免导出里出现 ";;color:" 这类多余空声明。 */
+function cssJoin(prev,extra){
+  if(!extra)return prev||"";
+  if(!prev)return extra;
+  return (/;\s*$/.test(prev)?prev:prev+";")+extra;
+}
 function docxSz(v){return Math.max(12,Math.min(192,Math.round(sizeToPt(v)*2)))}  /* pt → 半点；空值默认五号=21 */
 function docxRuns(text,rPr){
   return String(text).replace(/\r\n/g,"\n").split("\n").map((p,i)=>
@@ -2905,8 +3036,12 @@ function docxPara(it,colTwips){
     nb=st.classes.includes("name-block"),sp=!!st.splitLine;
   const tm=S.filters.timeHide?"":(S.filters.yearHide?fmtTime(it.time,false):fmtTime(it.time,true));
   const ooc=isOOC(it),dice=guessRole(it)==="dice";
-  const nameHex=docxHex(st.name.color)||"3A49B8";
-  const bodyHex=docxHex(st.msg.color)||(ooc?"8B90A0":"232838");
+  const op=dimOpacity(st);
+  const nameHex0=docxHex(st.name.color)||"3A49B8";
+  const bodyHex0=docxHex(st.msg.color)||(ooc?"8B90A0":"232838");
+  const nameHex=op?dimHex(nameHex0,op):nameHex0;
+  const bodyHex=op?dimHex(bodyHex0,op):bodyHex0;
+  const smallHex=op?dimHex("999999",op):"999999";
   const sz=docxSz(st.msg.fontSize);
   const ea=(st.msg.fontFamily&&/serif|Songti|SimSun/i.test(st.msg.fontFamily))?"宋体":"等线";
   const bodyPr='<w:rPr><w:rFonts w:ascii="'+(dice?"Consolas":"Calibri")+'" w:eastAsia="'+ea+'" w:hAnsi="Calibri"/>'+
@@ -2915,7 +3050,7 @@ function docxPara(it,colTwips){
   const nameSz=docxSz(st.name.fontSize);
   const namePr='<w:rPr><w:rFonts w:ascii="Calibri" w:eastAsia="等线"/><w:sz w:val="'+nameSz+'"/><w:szCs w:val="'+nameSz+'"/><w:color w:val="'+nameHex+'"/>'+
     (st.name.fontWeight==="700"?"<w:b/>":"")+(st.name.fontStyle==="italic"?"<w:i/>":"")+'</w:rPr>';
-  const smallPr='<w:rPr><w:sz w:val="16"/><w:color w:val="999999"/></w:rPr>';
+  const smallPr='<w:rPr><w:sz w:val="16"/><w:color w:val="'+smallHex+'"/></w:rPr>';
   /* 正文右移（名字不动）：名字和正文在同一 <w:p>，任何段级 w:ind / w:jc 都会把名字一起推走
      （Word 靠 hanging 把首行拉回，WPS 等阅读器不保证生效；w:jc 更是整段对齐）。
      改为：不缩进、不整段对齐，只用「制表位」把正文推到「名字列宽 + 位移量」处，
@@ -2964,9 +3099,9 @@ function docxPara(it,colTwips){
   let pPr='<w:pPr><w:pStyle w:val="Normal"/>'+(jc?'<w:jc w:val="'+(jc==="justify"?"both":jc)+'"/>':'')+ind;
   if(tabPos&&!whole)pPr+='<w:tabs><w:tab w:val="left" w:pos="'+tabPos+'"/></w:tabs>';
   if(st.line.marginBottom)pPr+='<w:spacing w:after="'+Math.round(parseFloat(st.line.marginBottom)*15)+'"/>';
-  const bg=docxHex(st.line.background);if(bg)pPr+='<w:shd w:val="clear" w:color="auto" w:fill="'+bg+'"/>';
+  const bg=docxHex(st.line.background);if(bg)pPr+='<w:shd w:val="clear" w:color="auto" w:fill="'+(op?dimHex(bg,op):bg)+'"/>';
   const bl=/#([0-9a-fA-F]{6})/.exec(st.line.borderLeft||"");
-  if(bl)pPr+='<w:pBdr><w:left w:val="single" w:sz="18" w:space="4" w:color="'+bl[1].toUpperCase()+'"/></w:pBdr>';
+  if(bl)pPr+='<w:pBdr><w:left w:val="single" w:sz="18" w:space="4" w:color="'+(op?dimHex(bl[1],op):bl[1].toUpperCase())+'"/></w:pBdr>';
   pPr+='</w:pPr>';
   /* 剧本格式：名字一个段落、正文一个段落。名字段去掉缩进 / 制表位，避免 hanging 把名字推走。 */
   if(nb){
@@ -2980,6 +3115,23 @@ function docxPara(it,colTwips){
   runs+=bodyRuns;
   return '<w:p>'+pPr+runs+'</w:p>';
 }
+
+/* DOCX 目录：静态超链接 + 书签，打开就能点（不依赖 Word 更新 TOC 域）。
+   目录后跟一个分页符段落 → 目录单独占第一页，正文从第二页开始。 */
+function docxToc(list){
+  if(!list.length)return "";
+  const head='<w:p><w:pPr><w:spacing w:before="0" w:after="160"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="32"/></w:rPr><w:t xml:space="preserve">目录</w:t></w:r></w:p>';
+  const rows=list.map(c=>'<w:p><w:pPr><w:spacing w:before="0" w:after="60"/><w:ind w:left="240"/></w:pPr>'+
+    '<w:hyperlink w:anchor="chap_'+c.no+'" w:history="1"><w:r><w:rPr><w:rStyle w:val="Hyperlink"/><w:sz w:val="24"/></w:rPr><w:t xml:space="preserve">'+docxEsc(c.title)+'</w:t></w:r></w:hyperlink></w:p>').join("");
+  return head+rows+'<w:p><w:r><w:br w:type="page"/></w:r></w:p>';
+}
+function docxChapHead(c){
+  const bid=9000+c.no;
+  return '<w:p><w:pPr><w:pStyle w:val="Heading1"/><w:spacing w:before="240" w:after="160"/></w:pPr>'+
+    '<w:bookmarkStart w:id="'+bid+'" w:name="chap_'+c.no+'"/>'+
+    '<w:r><w:t xml:space="preserve">'+docxEsc(c.title)+'</w:t></w:r>'+
+    '<w:bookmarkEnd w:id="'+bid+'"/></w:p>';
+}
 function exportDocx(){
   const colTwips=Math.round(parseFloat(nameColWidth())*210);   /* 1em = 10.5pt = 210 twips */
   const imgs=runtime.docxImageList||[];
@@ -2988,9 +3140,11 @@ function exportDocx(){
   const rels=DOCX_DOC_RELS.replace('</Relationships>',imgs.map(i=>
     '<Relationship Id="'+i.rid+'" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/'+i.name+'"/>').join('')+'</Relationships>');
   const title='<w:p><w:pPr><w:pStyle w:val="Title"/><w:spacing w:after="240"/></w:pPr><w:r><w:t xml:space="preserve">'+docxEsc(S.name)+'</w:t></w:r></w:p>';
-  const paras=exportItems().map(it=>docxPara(it,colTwips)).join("");
+  const items=exportItems(),ce=chapterExport(items);
+  const toc=docxToc(ce.list);
+  const paras=items.map(it=>(ce.marks[it.id]||[]).map(docxChapHead).join("")+docxPara(it,colTwips)).join("");
   const doc='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'+
-    '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body>'+title+paras+
+    '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body>'+title+toc+paras+
     '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1020" w:right="1020" w:bottom="1020" w:left="1020" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>';
   const enc=new TextEncoder();
   const files=[{name:"[Content_Types].xml",text:ct},{name:"_rels/.rels",text:DOCX_RELS},
@@ -3127,6 +3281,8 @@ function normalizeState(){
   S.colorTogether = S.colorTogether===undefined?true:!!S.colorTogether;
   S.appliedPresets=Array.isArray(S.appliedPresets)?S.appliedPresets:[];
   S.activePreset=S.activePreset||null;
+  S.chapters=Array.isArray(S.chapters)?S.chapters:[];
+  S.chapters=S.chapters.filter(c=>c&&c.id&&c.itemId).map(c=>({id:String(c.id),itemId:String(c.itemId),name:String(c.name||"")}));
   S.segments=Array.isArray(S.segments)?S.segments:[];
   S.segments.forEach(s=>{s.rules=Array.isArray(s.rules)?s.rules:[];s.follow=!!s.follow;s.baseline=Array.isArray(s.baseline)?s.baseline:[]});
   S.mergeOrder=Array.isArray(S.mergeOrder)?S.mergeOrder:[];
@@ -3183,8 +3339,13 @@ function openRowMenu(id){
 /* ===================== 行为分发 ===================== */
 const ACT = {
 copyQQ:()=>copyText("309219549","QQ 号已复制"),
+chapterArm:()=>{if(S.viewVol!=="main"){toast("请先切回主页再插入章节","err");return}
+  runtime.chapterArmed=true;refresh();toast("现在点击 log 里任意一行，设为新章节的起点","ok")},
+chapterArmCancel:()=>{runtime.chapterArmed=false;refresh()},
+chapterGo:(el)=>gotoItem(el.dataset.id),
+chapterDel:(el)=>{pushUndo("删除章节");S.chapters=(S.chapters||[]).filter(c=>c.id!==el.dataset.id);refresh(true);toast("已删除章节","ok")},
 tab:(el)=>setTab(el.dataset.v),
-mode:(el)=>{commitAllEdits();S.mode=el.dataset.v;
+mode:(el)=>{commitAllEdits();S.mode=el.dataset.v;if(S.mode!=="chapter")runtime.chapterArmed=false;
   if(S.mode==="delete"&&S.tab!=="delete"){S.tab="delete";renderNav()}
   else if(S.mode!=="delete"&&S.tab==="delete"){S.tab="import";renderNav()}
   dragClearMarks();runtime.dragId=null;runtime.dragOverId=null;
@@ -3643,6 +3804,13 @@ inline:(el)=>{applyInline(el.dataset.v)},
 typoHit:(el)=>toast(el.title||"错别字")
 };
 const CHG = {
+chapterName:(el)=>{
+  const c=(S.chapters||[]).find(x=>x.id===el.dataset.id);if(!c)return;
+  const v=String(el.value||"").trim();
+  if((c.name||"")===v)return;
+  pushUndo("改章节名");c.name=v;refresh(true);
+  toast(v?'章节名已改为「'+v+'」':"已恢复默认章节名","ok");
+},
 personAlias:(el)=>{
   const n=el.dataset.n,v=String(el.value||"").trim();
   const before=personAlias(n),next=(v&&v!==n)?v:"";
@@ -3818,6 +3986,13 @@ $("#logBody").addEventListener("click",e=>{
         '<button class="btn primary" data-act="pendingConfirm" data-id="'+esc(pl.dataset.id)+'">确认插入</button><button class="btn" data-act="modalClose">取消</button>');
       return;
     }
+  }
+  /* 章节模式：先点「插入章节」，再点一行设为该章起点（划词时不误建） */
+  if(S.mode==="chapter"&&runtime.chapterArmed){
+    const sl=window.getSelection&&window.getSelection();
+    if(sl&&!sl.isCollapsed)return;
+    const cl=e.target.closest(".line");
+    if(cl&&!e.target.closest("button,input,select,a,img,[data-act]")){chapterAddAt(cl.dataset.id);return}
   }
   /* 分页：直接在右侧主预览区点整行挑选（划词时不误勾） */
   if(S.viewVol!=="main"&&S.mode==="browse"){
