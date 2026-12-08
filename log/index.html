@@ -394,7 +394,7 @@ table.prev td.after{color:var(--green)}
 <body>
 <div class="app">
   <header class="topbar">
-    <div class="brand"><span class="brand-mark"></span><div><b>跑团 Log 整理台</b><small>TRPG LOG STUDIO</small></div></div>
+    <div class="brand"><span class="brand-mark"></span><div><b>跑团 Log 整理台</b><small>TRPG LOG STUDIO · 2026.12.08</small></div></div>
     <button class="contact" data-act="copyQQ" title="点击复制 QQ 号，方便联系 / 反馈">QQ：<b>309219549</b></button>
     <input id="projName" class="proj-name" value="未命名工程" title="工程名称">
     <div class="top-status"><span class="dot-ok" id="saveDot"></span><span id="saveStatus">本地自动保存已开启</span></div>
@@ -586,7 +586,188 @@ function fmtDateQQ(sec){if(!sec)return "";const d=new Date(Number(sec)*1000),p=n
   return d.getFullYear()+"-"+p(d.getMonth()+1)+"-"+p(d.getDate())+" "+p(d.getHours())+":"+p(d.getMinutes())+":"+p(d.getSeconds());}
 /* 读文本文件：优先 UTF-8；若出现较多替换字符（乱码），再按 GBK 重读一次。
    国内不少 log / txt 是 Windows ANSI(GBK) 存的，直接按 UTF-8 读会整篇乱码。 */
-function readLogFile(f){
+/* 粘贴 / docx 提取共用：清掉 Word 带来的全角空格、零宽字符、行尾空白与多余空行。
+   JSON 分支在规范化之前解析，不受影响。 */
+function normalizePastedText(s){
+  return String(s==null?"":s)
+    .replace(/\r\n?/g,"\n")
+    .replace(/[\u2028\u2029]/g,"\n")
+    .replace(/\u00a0/g," ")
+    .replace(/[\u200b-\u200d\ufeff]/g,"")
+    .replace(/[ \t\u3000]+$/gm,"")
+    .replace(/\n{3,}/g,"\n\n");
+}
+
+/* ===== .docx（OOXML / ZIP）=====
+   docx 是压缩包，按文本读必然乱码。这里找中央目录里的 word/document.xml，
+   解压后按 w:p 段落还原文本，不依赖任何外部库。
+   解压优先用浏览器原生 DecompressionStream("deflate-raw")；
+   老内核 / 微信内置浏览器没有它，退回自带的 inflateRaw()，
+   否则拿不到正文，就只能当文本读，那就是「导入 docx 乱码」的来源。 */
+function zipFindEntry(u8,target){
+  const dv=new DataView(u8.buffer,u8.byteOffset,u8.byteLength);
+  let eocd=-1;
+  for(let i=u8.length-22;i>=Math.max(0,u8.length-65558);i--){
+    if(u8[i]===0x50&&u8[i+1]===0x4b&&u8[i+2]===0x05&&u8[i+3]===0x06){eocd=i;break}
+  }
+  if(eocd<0)return null;
+  const count=dv.getUint16(eocd+10,true),cdOff=dv.getUint32(eocd+16,true);
+  let p=cdOff;
+  for(let i=0;i<count;i++){
+    if(p+46>u8.length||dv.getUint32(p,true)!==0x02014b50)break;
+    const method=dv.getUint16(p+10,true),csize=dv.getUint32(p+20,true);
+    const nlen=dv.getUint16(p+28,true),elen=dv.getUint16(p+30,true),clen=dv.getUint16(p+32,true);
+    const lho=dv.getUint32(p+42,true);
+    const name=new TextDecoder("utf-8").decode(u8.subarray(p+46,p+46+nlen));
+    if(name===target)return {method:method,csize:csize,lho:lho};
+    p+=46+nlen+elen+clen;
+  }
+  return null;
+}
+/* raw deflate（RFC1951）解压，纯 JS 兜底 */
+function inflateRaw(src){
+  let pos=0,bit=0;
+  const out=[];
+  function bits(n){
+    let v=0;
+    for(let i=0;i<n;i++){
+      v|=((src[pos]>>bit)&1)<<i;
+      if(++bit===8){bit=0;pos++}
+    }
+    return v;
+  }
+  function buildTree(lens){
+    let maxBits=0;
+    for(const l of lens)if(l>maxBits)maxBits=l;
+    const cnt=new Array(maxBits+1).fill(0);
+    for(const l of lens)if(l)cnt[l]++;
+    const next=new Array(maxBits+1).fill(0);
+    let code=0;
+    for(let b=1;b<=maxBits;b++){code=(code+(cnt[b-1]||0))<<1;next[b]=code}
+    const map=new Map();
+    for(let i=0;i<lens.length;i++){
+      const l=lens[i];
+      if(!l)continue;
+      map.set(l*65536+next[l],i);next[l]++;
+    }
+    return {map,maxBits};
+  }
+  function decode(tree){
+    let code=0;
+    for(let l=1;l<=tree.maxBits;l++){
+      code=(code<<1)|bits(1);
+      const v=tree.map.get(l*65536+code);
+      if(v!==undefined)return v;
+    }
+    throw new Error("压缩数据损坏");
+  }
+  const LBASE=[3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,51,59,67,83,99,115,131,163,195,227,258];
+  const LEXTRA=[0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0];
+  const DBASE=[1,2,3,4,5,7,9,13,17,25,33,49,65,97,129,193,257,385,513,769,1025,1537,2049,3073,4097,6145,8193,12289,16385,24577];
+  const DEXTRA=[0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12,12,13,13];
+  function block(litTree,distTree){
+    for(;;){
+      const sym=decode(litTree);
+      if(sym<256){out.push(sym);continue}
+      if(sym===256)return;
+      const li=sym-257;
+      if(li>=LBASE.length)throw new Error("压缩数据损坏");
+      const len=LBASE[li]+bits(LEXTRA[li]);
+      const ds=decode(distTree);
+      if(ds>=DBASE.length)throw new Error("压缩数据损坏");
+      const dist=DBASE[ds]+bits(DEXTRA[ds]);
+      const start=out.length-dist;
+      if(start<0)throw new Error("压缩数据损坏");
+      for(let i=0;i<len;i++)out.push(out[start+i]);
+    }
+  }
+  let last=0;
+  while(!last){
+    last=bits(1);
+    const type=bits(2);
+    if(type===0){
+      if(bit){bit=0;pos++}
+      const len=src[pos]|(src[pos+1]<<8);
+      pos+=4;
+      for(let i=0;i<len;i++)out.push(src[pos++]);
+    }else if(type===1){
+      const ll=new Array(288);
+      for(let i=0;i<144;i++)ll[i]=8;
+      for(let i=144;i<256;i++)ll[i]=9;
+      for(let i=256;i<280;i++)ll[i]=7;
+      for(let i=280;i<288;i++)ll[i]=8;
+      block(buildTree(ll),buildTree(new Array(30).fill(5)));
+    }else if(type===2){
+      const hlit=bits(5)+257,hdist=bits(5)+1,hclen=bits(4)+4;
+      const order=[16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15];
+      const cl=new Array(19).fill(0);
+      for(let i=0;i<hclen;i++)cl[order[i]]=bits(3);
+      const clTree=buildTree(cl);
+      const lens=[];
+      while(lens.length<hlit+hdist){
+        const sym=decode(clTree);
+        if(sym<16)lens.push(sym);
+        else if(sym===16){
+          const prev=lens[lens.length-1]||0,r=3+bits(2);
+          for(let i=0;i<r;i++)lens.push(prev);
+        }else if(sym===17){
+          const r=3+bits(3);for(let i=0;i<r;i++)lens.push(0);
+        }else{
+          const r=11+bits(7);for(let i=0;i<r;i++)lens.push(0);
+        }
+      }
+      block(buildTree(lens.slice(0,hlit)),buildTree(lens.slice(hlit)));
+    }else throw new Error("压缩数据损坏");
+  }
+  return new Uint8Array(out);
+}
+async function zipReadEntry(u8,e){
+  const dv=new DataView(u8.buffer,u8.byteOffset,u8.byteLength);
+  const nlen=dv.getUint16(e.lho+26,true),elen=dv.getUint16(e.lho+28,true);
+  const off=e.lho+30+nlen+elen;
+  const raw=u8.subarray(off,off+e.csize);
+  if(e.method===0)return raw;
+  if(e.method!==8)throw new Error("docx 用了不支持的压缩方式");
+  if(typeof DecompressionStream!=="undefined"){
+    try{
+      const ds=new DecompressionStream("deflate-raw");
+      const buf=await new Response(new Blob([raw]).stream().pipeThrough(ds)).arrayBuffer();
+      return new Uint8Array(buf);
+    }catch(err){}
+  }
+  return inflateRaw(raw);
+}
+function docxParaText(p){
+  let s="";
+  (function walk(node){
+    for(const ch of node.childNodes){
+      if(ch.nodeType!==1)continue;
+      const ln=ch.localName;
+      if(ln==="p")continue;
+      if(ln==="t"){s+=ch.textContent||"";continue}
+      if(ln==="br"){s+="\n";continue}
+      if(ln==="tab"){s+="\t";continue}
+      if(ln==="delText"||ln==="instrText")continue;
+      walk(ch);
+    }
+  })(p);
+  return s;
+}
+async function docxToText(f){
+  const u8=new Uint8Array(await f.arrayBuffer());
+  const e=zipFindEntry(u8,"word/document.xml");
+  /* 报清楚的错，别退回去当文本读成乱码 */
+  if(!e)throw new Error("这个文件里没有 Word 正文（可能只是把 .doc 改成了 .docx）");
+  const xml=new TextDecoder("utf-8").decode(await zipReadEntry(u8,e));
+  const doc=new DOMParser().parseFromString(xml,"application/xml");
+  if(doc.getElementsByTagName("parsererror").length)throw new Error("docx 正文解析失败，文件可能已损坏");
+  const ps=doc.getElementsByTagNameNS("*","p");
+  const lines=[];
+  for(let i=0;i<ps.length;i++)lines.push(docxParaText(ps[i]));
+  return normalizePastedText(lines.join("\n"));
+}
+function isZipHead(u8){return u8.length>=4&&u8[0]===0x50&&u8[1]===0x4b&&(u8[2]===3||u8[2]===5)&&(u8[3]===4||u8[3]===6)}
+function readTextFile(f){
   return new Promise((resolve,reject)=>{
     const rd=new FileReader();
     rd.onload=()=>{
@@ -605,6 +786,32 @@ function readLogFile(f){
     };
     rd.onerror=()=>reject(new Error("浏览器读取失败"));
     rd.readAsText(f,"utf-8");
+  });
+}
+function readU16(f,enc){
+  return new Promise((resolve,reject)=>{
+    const rd=new FileReader();
+    rd.onload=()=>{try{resolve(normalizePastedText(new TextDecoder(enc).decode(new Uint8Array(rd.result||new ArrayBuffer(0)))))}catch(e){resolve("")}};
+    rd.onerror=()=>reject(new Error("浏览器读取失败"));
+    rd.readAsArrayBuffer(f);
+  });
+}
+function readLogFile(f){
+  const head=new Promise(res=>{
+    const rd=new FileReader();
+    rd.onload=()=>{try{res(new Uint8Array(rd.result||new ArrayBuffer(0)))}catch(e){res(new Uint8Array(0))}};
+    rd.onerror=()=>res(new Uint8Array(0));
+    try{rd.readAsArrayBuffer(f.slice(0,4))}catch(e){res(new Uint8Array(0))}
+  });
+  return head.then(h=>{
+    if(isZipHead(h))return docxToText(f).then(t=>t||"");
+    /* 旧版 Word 二进制 .doc：按文本读必然是乱码，直接说清楚怎么办 */
+    if(h[0]===0xD0&&h[1]===0xCF&&h[2]===0x11&&h[3]===0xE0)
+      return Promise.reject(new Error("这是旧版二进制 .doc，先在 Word 里另存为 .docx 或 .txt"));
+    /* 记事本「Unicode」存的 UTF-16 文本：按 UTF-8 读会全是间隔的乱码 */
+    if(h[0]===0xFF&&h[1]===0xFE)return readU16(f,"utf-16le");
+    if(h[0]===0xFE&&h[1]===0xFF)return readU16(f,"utf-16be");
+    return readTextFile(f);
   });
 }
 function setImportLog(html){runtime.importReport=html||"";const b=$("#importLog");if(b)b.innerHTML=html||""}
@@ -1039,6 +1246,11 @@ function parseByFormat(text,fmt,noFallback){
     try{const o=JSON.parse(t);if(o.items)return normalizeSealItems(o)}catch(e){}
   }
   if(fmt==="qq"||(fmt==="auto"&&/^\d{4}[-\/]\d{1,2}[-\/]\d{1,2}\s+\d{1,2}:\d{1,2}/m.test(t))){
+    /* 「<名字>: 正文」的染色器日志同样带时间戳，不能让 QQ 解析器抢走：
+       它会把「<名字>」连冒号一起当成人名，正文留下「>: 」，场外判定也跟着失效。 */
+    const angle=(t.match(/^(?:\d{4}[-\/]\d{1,2}[-\/]\d{1,2}\s+\d{1,2}:\d{2}(?::\d{2})?\s*)?<[^>\n]{1,40}>[ \t]*[:：]/gm)||[]).length;
+    const stamped=(t.match(/^\d{4}[-\/]\d{1,2}[-\/]\d{1,2}\s+\d{1,2}:\d{2}/gm)||[]).length;
+    if(angle>=2&&angle>=stamped*0.5)return [];
     /* 旧版 QQ 消息管理器导出的 TXT（实测过的真实形态）：
        - 头部：消息记录(…) / ==== 分隔线 / 消息分组: / 消息对象:
        - 形态 A 一行一条：2011-03-09 9:46:08 任(476276162) 好的,看见了
@@ -1047,7 +1259,7 @@ function parseByFormat(text,fmt,noFallback){
        ⚠️ 旧版 out.push(mk(cur)) 存的是快照，之后改 cur.m 不会影响已 push 的对象，
           导致除最后一条外正文全空（用户反馈「仅剩名字、所有文本缺失」的根因）。
           这里改成存 cur 引用，收尾后统一 rows.map(mk)。 */
-    const rows=[];let cur=null;
+    const rows=[];let cur=null;let tsCount=0;
     const tsRe=/^(\d{4}[-\/]\d{1,2}[-\/]\d{1,2})\s+(\d{1,2}:\d{2}(?::\d{2})?)\s+(.+)$/;
     const metaRe=/^\s*(?:消息记录|消息分组|消息对象|此消息记录|导出时间|导出日期|导出人)/;
     const isSep=ln=>/^\s*[=~*_]{6,}\s*$/.test(ln);
@@ -1060,7 +1272,7 @@ function parseByFormat(text,fmt,noFallback){
       if(metaRe.test(ln)||isSep(ln))continue;
       const m=tsRe.exec(ln);
       if(m){
-        flush();
+        flush();tsCount++;
         const rest=m[3],d=new Date(String(m[1]).replace(/[\/-]/g,"/")+" "+m[2]);
         const ts=isNaN(d.getTime())?0:Math.floor(d.getTime()/1000);
         let n="",u="",inline="";
@@ -1076,28 +1288,43 @@ function parseByFormat(text,fmt,noFallback){
       else if(ln.trim()){rows.push({n:"旁白",u:"",t:0,m:ln,d:false})}
     }
     flush();
+    /* 一条时间戳都没有就不是 QQ 导出：不能把整篇都标成「旁白」抢走，
+       否则「名字独占行」「【名字】正文」「1. 名字：正文」这类 Word 文本会全丢人名。 */
+    if(!tsCount)return out;
     out.push(...rows.map(mk));
     if(out.length)return out;
   }
-  if(fmt==="colorizer"||(fmt==="auto"&&/^(\d{4}\/\d{2}\/\d{2}\s)?\d{2}:\d{2}:\d{2}?<.+?>:/m.test(t))){
-    const re=/^(?:(\d{4}\/\d{2}\/\d{2}\s+)?(\d{2}:\d{2}:\d{2}))?<(.+?)(?:\(([^)]+)\))?>:(.*)$/gm;
-    let m;
-    while((m=re.exec(t))){
-      let ts=0;const full=(m[1]||"")+(m[2]||"");
-      if(full)ts=Math.floor(new Date((m[1]||new Date().toLocaleDateString("zh-CN"))+" "+m[2]).getTime()/1000);
-      out.push(mk({n:m[3],u:m[4]||"",t:ts,m:m[5]}));
+  if(fmt==="colorizer"||(fmt==="auto"&&/^(\d{4}[-\/]\d{1,2}[-\/]\d{1,2}\s+)?\d{1,2}:\d{2}(?::\d{2})?\s*<.+?>\s*[:：]/m.test(t))){
+    /* 染色器 / 骰子日志：`2026/10/19 20:31:25 <名字(QQ号)>: 正文`
+       时间与 < 之间可能有空格；同一条发言可能跨多行。 */
+    const re=/^(?:(\d{4}[-\/]\d{1,2}[-\/]\d{1,2})\s+)?(\d{1,2}:\d{2}(?::\d{2})?)\s*<(.+?)(?:\(([^)]+)\))?>\s*[:：]\s*(.*)$/;
+    let cur=null;
+    for(const ln of t.split("\n")){
+      const m=re.exec(ln);
+      if(m){
+        if(cur)out.push(mk(cur));
+        let ts=0;
+        const d=new Date(String(m[1]||new Date().toLocaleDateString("zh-CN")).replace(/-/g,"/")+" "+m[2]);
+        if(!isNaN(d.getTime()))ts=Math.floor(d.getTime()/1000);
+        cur={n:String(m[3]).trim(),u:m[4]||"",t:ts,m:m[5]};
+      }else if(cur){cur.m+="\n"+ln}
     }
+    if(cur)out.push(mk(cur));
     if(out.length)return out;
   }
   if(fmt==="dyed"||(fmt==="auto"&&/^\s*(<[^>\n]+>|\[[^\]\n]+\]|\d{4}\/\d{2}\/\d{2}\s+\d{2}:\d{2}:\d{2}<)/m.test(t))){
     const lines=t.split("\n").filter(x=>x.trim()!=="");
     let cur=null;
+    const timeOnly=/^[\d\-\/:.：\s年月日T]+$/;
     for(const ln of lines){
       let m=/^<([^>]+)>(.*)$/.exec(ln)||/^\[([^\]]+)\](.*)$/.exec(ln)||/^(\d{4}\/\d{2}\/\d{2}\s+\d{2}:\d{2}:\d{2})<([^>]+)>(.*)$/.exec(ln);
+      /* [20:31:05] 黎云：… 方括号里是时间不是名字，交给「名字：正文」去认 */
+      if(m&&m.length===3&&timeOnly.test(String(m[1]).trim())){if(!out.length)return [];m=null}
       if(m){
         if(cur)out.push(mk(cur));
         if(m.length===4){cur={n:m[2],t:Math.floor(new Date(m[1].replace(/\//g,"-")).getTime()/1000),m:m[3]}}
-        else cur={n:m[1],m:m[2]};
+        /* <名字>: 正文 里那个冒号属于分隔符，不带进正文 */
+        else cur={n:m[1],m:String(m[2]||"").replace(/^[ \u3000]*[:：][ \u3000]*/,"")};
       }else if(cur){cur.m+="\n"+ln}
     }
     if(cur)out.push(mk(cur));
@@ -1131,19 +1358,77 @@ function parseByFormat(text,fmt,noFallback){
      没时间、没括号，原来的格式门槛全认不出，只能掉到纯文本把人名丢光。 */
   if(fmt==="named"){
     let cur=null;
-    const re=/^\s*(?:\[?(\d{4}[-\/]\d{1,2}[-\/]\d{1,2}[ T]\d{1,2}:\d{2}(?::\d{2})?)\]?\s*)?([^\s:：\[\]<>{}]{1,24})\s*[:：]\s*(.*)$/;
+    /* 行首符号：Word 自动编号 / 项目符号 / Markdown 列表，先剥掉再认名字 */
+    const stripLead=ln=>ln.replace(/^[\s\u3000]*(?:[·•▪◦‣∙※*]+\s*|\d{1,3}\s*[.、)．]\s*|[(（]\s*\d{1,3}\s*[)）]\s*)?/,"");
+    /* 名字可带括号（【黎云】/ [黎云] / <黎云>）、可带空格（Victor Woo）、
+       前面可挂时间（[20:31:05] / 2024-01-02 20:31） */
+    const re=/^(?:\[?((?:\d{4}[-\/]\d{1,2}[-\/]\d{1,2})(?:[ T]\d{1,2}:\d{2}(?::\d{2})?)?|\d{1,2}:\d{2}(?::\d{2})?)\]?\s*)?(?:【([^】]{1,24})】|\[([^\]\n]{1,24})\]|<([^>\n]{1,24})>|([^\s:：][^:：\n]{0,23}?))\s*[:：]\s*(.*)$/;
     const metaLine=/^\s*(?:消息记录\s*[(:：]|消息分组\s*[:：]|消息对象\s*[:：]|导出时间\s*[:：]|导出日期\s*[:：]|[=~*_]{6,})/;
-    for(const ln of t.split("\n")){
-      if(metaLine.test(ln))continue;
-      const m=re.exec(ln);
-      if(m){
+    const badName=/[，。！？；、…]/;
+    /* 【黎云】正文 / 〔黎云〕正文：Word 里常把名字写在括号里、后面不加冒号 */
+    const reB=/^(?:【([^】\n]{1,12})】|〔([^〕\n]{1,12})〕)\s*[:：]?\s*(.*)$/;
+    const pre=[];   /* 第一条名字之前的标题 / 分隔线，解析成功后补一条旁白，别丢内容 */
+    for(const raw of t.split("\n")){
+      if(metaLine.test(raw))continue;
+      const ln=stripLead(raw);
+      let nm="",msg="",tstr="",hit=false;
+      /* 先认「名字 + 时刻 + 正文」：这类行里的 20:31 会被「名字：正文」误当分隔符 */
+      const cb=/^([^\s:：【】\[\]<>0-9]{2,12})[^\S\n]+\d{1,2}:\d{2}(?::\d{2})?[^\S\n]+(.+)$/.exec(ln);
+      const m=cb?null:re.exec(ln);
+      if(cb){nm=cb[1];msg=cb[2];hit=true}
+      else if(m){nm=String(m[2]||m[3]||m[4]||m[5]||"");msg=m[6];tstr=m[1]||"";hit=true}
+      else{
+        const b=reB.exec(ln);
+        if(b){
+          const c=String(b[1]||b[2]||"").trim();
+          if(c&&!/\s/.test(c)&&/[^\d]/.test(c)){nm=c;msg=b[3];hit=true}
+        }
+        if(!hit){
+          /* 名字 + 制表符 + 正文：从 Word 表格 / 带制表位的排版粘出来常见 */
+          const tb=/^([^\s:：【】\[\]<>0-9]{2,10})[^\S\n]*\t[^\S\n]*(.*)$/.exec(ln);
+          if(tb&&tb[2].trim()){nm=tb[1];msg=tb[2];hit=true}
+        }
+      }
+      if(hit){
+        nm=nm.replace(/^[*_`"']+|[*_`"']+$/g,"").trim();
+        /* 「黎云 20:31:05」这种「名字 + 时刻」行，别把名字切成「黎云 20」 */
+        if(!nm||nm.length>24||badName.test(nm)||/\s\d{1,2}$/.test(nm)){if(cur)cur.m+="\n"+ln;continue}
         if(cur)out.push(mk(cur));
         let ts=0;
-        if(m[1]){const d=new Date(String(m[1]).replace(/\//g,"-").replace(" ","T"));if(!isNaN(d.getTime()))ts=Math.floor(d.getTime()/1000)}
-        cur={n:m[2].trim(),u:"",t:ts,m:m[3]};
+        if(tstr){
+          if(/^\d{1,2}:\d{2}/.test(tstr)){ts=0}   /* 只有时刻、没有日期：不编造日期 */
+          else{const d=new Date(tstr.replace(/\//g,"-").replace(" ","T"));if(!isNaN(d.getTime()))ts=Math.floor(d.getTime()/1000)}
+        }
+        cur={n:nm,u:"",t:ts,m:msg};
       }else if(cur){cur.m+="\n"+ln}
+      else if(ln.trim())pre.push(ln)
     }
     if(cur)out.push(mk(cur));
+    if(out.length){
+      if(pre.length)out.unshift(mk({n:"旁白",u:"",t:0,m:pre.join("\n")}));
+      return out;
+    }
+    /* 名字独占一行、正文在下一行（Word / 剧本式 log 常见）。
+       只在短行明显重复、且与正文交替出现时才启用，普通散文不会被拆成人名。 */
+    const rows=t.split("\n").map(x=>x.trim()).filter(x=>x!=="");
+    const cand=rows.filter(x=>x.length<=10&&!/[，。！？；：:、…—""''《》()（）\[\]【】]/.test(x)&&!/\d{2,}/.test(x));
+    const uniq=[...new Set(cand)];
+    if(cand.length>=4&&cand.length>=rows.length*0.2&&uniq.length<=Math.max(3,Math.round(cand.length*0.6))){
+      const msgRows=rows.filter(x=>cand.indexOf(x)<0);
+      const avg=a=>a.reduce((x,y)=>x+y.length,0)/Math.max(1,a.length);
+      if(msgRows.length&&avg(msgRows)>avg(cand)){
+        const set=new Set(cand);let pairs=0;cur=null;
+        for(const ln of rows){
+          if(set.has(ln)){
+            if(cur)out.push(mk(cur));
+            cur={n:ln,u:"",t:0,m:""};pairs++;
+          }else if(cur){cur.m=cur.m?cur.m+"\n"+ln:ln}
+          else out.push(mk({n:"旁白",u:"",t:0,m:ln}));
+        }
+        if(cur)out.push(mk(cur));
+        if(pairs<4)out.length=0;
+      }
+    }
     if(out.length)return out;
   }
   if(noFallback)return out;
@@ -2106,10 +2391,10 @@ import:()=>'<h3>导入 Log</h3><p class="sub">支持直接加载染色器链接�
   '<div class="field"><label>导入方式 <span class="hint">（粘贴 / 链接）</span></label><select data-chg="importMode">'+[["append","追加到当前"],["overwrite","覆盖当前"],["newdoc","加入拼接池"]].map(([v,l])=>'<option value="'+v+'" '+(S.importMode===v?"selected":"")+'>'+l+'</option>').join("")+'</select></div></div>'+
   '<div class="field"><textarea id="pasteText" placeholder="粘贴 log 文本（QQ导出 / 染色器导出 / 已染色 / 海豹编辑器 / Dice! / SinaNya / FVTT / 海豹JSON / MHTML网页存档 / 纯文本），或直接粘贴 load_data 接口返回的 JSON…"></textarea></div>'+
   '<div class="row"><button class="btn primary grow" data-act="parsePaste">解析并导入</button>'+
-  '<button class="btn" data-act="pickFile">上传文件</button><input type="file" id="fileInput" accept=".txt,.json,.log,.md,.html,.htm,.doc,.mht,.mhtml" multiple></div>'+
+  '<button class="btn" data-act="pickFile">上传文件</button><input type="file" id="fileInput" accept=".txt,.json,.log,.md,.html,.htm,.doc,.docx,.mht,.mhtml" multiple></div>'+
   '<div class="sw"><label>上传文件放进拼接池<small>关掉才按「导入方式」合并成一个 log</small></label><div class="tg '+(S.fileToPool?"on":"")+'" data-act="fileToPool"></div></div>'+
   (S.docs.length?'<div class="row" style="margin-top:6px"><button class="btn sm primary grow" data-act="tab" data-v="merge">去「拼接 Log」查看 / 排序（'+S.docs.length+' 篇）</button></div>':'')+
-  '<div class="hint" style="margin-top:6px">上传的文件<b>默认各自成为一篇加入拼接池</b>，按时间排序，远的在前。关掉下方开关才按「导入方式」合并。<br>Word「单个文件网页」.doc / .mht 可直接上传；旧版二进制 .doc 请先另存为 .txt 或网页存档。</div></div>'+
+  '<div class="hint" style="margin-top:6px">上传的文件<b>默认各自成为一篇加入拼接池</b>，按时间排序，远的在前。关掉下方开关才按「导入方式」合并。<br>Word .docx 可直接上传；纯二进制 .doc 请先在 Word 里另存为 .docx 或 .txt。</div></div>'+
   '<div class="sec"><div class="sec-t">当前</div><div class="hint">主文档 '+S.items.length+' 条 · 拼接池 '+S.docs.length+' 个文档</div></div>',
 
 merge:()=>'<h3>拼接 Log</h3><p class="sub">换骰子、分段记录时，直接贴链接把多个 log 排好先后，预览后一键合并；也可以在「导入 Log」里选「加入拼接池」，或一次上传多个文件让它们各自成为一篇。</p>'+
@@ -2319,7 +2604,7 @@ PANELS.volumes=()=>'<h3>分页 / 素材页</h3><p class="sub">顶部是一排「
   '<div class="field"><label>名字</label><input type="text" id="volName" placeholder="留空自动用文件名 / 链接命名"></div>'+
   '<div class="field"><label>粘贴 log 文本</label><textarea id="volText" placeholder="粘贴任意导出格式（QQ / 染色器 / 已染色 / 海豹 / 纯文本），或点下面上传文件"></textarea></div>'+
   '<div class="row"><button class="btn primary grow" data-act="volAdd">用文本添加</button>'+
-  '<button class="btn" data-act="volPickFile">上传文件</button><input type="file" id="volFile" accept=".txt,.json,.log,.md,.html,.htm,.doc,.mht,.mhtml" multiple></div>'+
+  '<button class="btn" data-act="volPickFile">上传文件</button><input type="file" id="volFile" accept=".txt,.json,.log,.md,.html,.htm,.doc,.docx,.mht,.mhtml" multiple></div>'+
   '<div class="row" style="margin-top:8px"><input type="text" id="volLink" class="grow" placeholder="或填染色器链接 http://log.weizaima.com/?key=…#密码">'+
   '<button class="btn" data-act="volAddLink">用链接添加</button></div>'+
   '<div class="hint" style="margin-top:6px">链接走染色器接口，和「导入 Log」一样需要联网；文本 / 文件按现有格式自动识别。<b>名字留空时会自动用文件名 / 链接命名</b>；添加后顶部立刻多一个标签，并自动切过去查看。<b>一次可传多个文件，每个文件各成一个分页</b>。</div></div>'+
@@ -3551,7 +3836,7 @@ parsePaste:()=>{
       return;
     }
   }catch(e){}
-  const r=parseWithReport(t,S.importFormat);
+  const r=parseWithReport(normalizePastedText(t),S.importFormat);
   addItems(r.items,S.importMode);
   if(r.fallback){
     setImportLog('<span style="color:var(--red)">没认出格式</span>：已按纯文本逐行导入，人名会变成「旁白」。请在上方手动选「识别格式」再点一次「解析并导入」（可撤回）。');
@@ -4067,10 +4352,10 @@ document.addEventListener("change",e=>{
       const arr=Array.from(fs||[]);
       t.value="";   /* 清空 value，选错可立刻重选同一个文件 */
       if(!arr.length)return;
-      Promise.all(arr.map(file=>readLogFile(file).then(txt=>({file,txt})).catch(()=>({file,txt:null})))).then(list=>{
-        const parsed=list.map(({file,txt})=>{
+      Promise.all(arr.map(file=>readLogFile(file).then(txt=>({file,txt})).catch(err=>({file,txt:null,err})))).then(list=>{
+        const parsed=list.map(({file,txt,err})=>{
           if(txt==null)return {name:file.name,txt:"",items:[],fmt:"读取失败",bad:true,n:0,file,
-            key:timeKeyOf([],file.lastModified,Date.now())};
+            note:err?String((err&&err.message)||err):"",key:timeKeyOf([],file.lastModified,Date.now())};
           let r={items:[],fmt:"解析异常",fallback:true};
           try{r=parseWithReport(txt,S.importFormat)}catch(ex){r={items:[],fmt:String((ex&&ex.message)||ex),fallback:true}}
           const items=r.items||[];
@@ -4083,7 +4368,7 @@ document.addEventListener("change",e=>{
         const anyBad=parsed.some(x=>x.bad);
         const rows=parsed.map(x=>'<div style="padding:1px 0">'+(x.bad?'<span style="color:var(--red)">⚠</span> ':'')+esc(x.name)+
           ' → '+esc(fmtLabel(x.fmt))+' · <b>'+x.n+'</b> 条 · <span style="color:var(--muted)">'+esc(keyLabel(x.key))+'</span>'+
-          (x.bad?'（没认出格式，人名可能变成「旁白」，建议手动选格式）':'')+'</div>').join("");
+          (x.bad?(x.note?'（'+esc(x.note)+'）':'（没认出格式，人名可能变成「旁白」，建议手动选格式）'):'')+'</div>').join("");
         const good=parsed.filter(x=>x.items.length);
         if(!good.length){
           setImportLog('<span style="color:var(--red)">一个文件都没解析出内容</span>'+rows+'<div style="margin-top:4px">内容已填进下方文本框，请手动选「识别格式」后点「解析并导入」。</div>');
