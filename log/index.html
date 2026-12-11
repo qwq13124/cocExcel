@@ -320,6 +320,13 @@ input[type=file]{display:none}
 .person-row .cnt{color:var(--muted);font-size:10.5px}
 .doc-item .dn{flex:1;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .doc-item .dm{color:var(--muted);font-size:10.5px}
+.doc-item{cursor:grab}
+.doc-item:active{cursor:grabbing}
+.doc-item .dh{flex:0 0 12px;color:var(--muted);font-size:12px;user-select:none;text-align:center}
+.doc-item:hover .dh{color:var(--brand)}
+.doc-item.dragging{opacity:.35}
+.doc-item.drop-before{box-shadow:inset 0 2px 0 var(--brand)}
+.doc-item.drop-after{box-shadow:inset 0 -2px 0 var(--brand)}
 .preset-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px}
 .preset{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:8px 9px;text-align:left;font-size:11.5px;color:var(--ink2);line-height:1.45}
 .preset:hover{border-color:var(--brand);background:var(--brand-soft);color:var(--brand-ink)}
@@ -549,7 +556,7 @@ const TYPO_ENTRIES = /*__TYPO_DATA__*/ [["再接再励","再接再厉","idiom","
 /* ===================== 状态 ===================== */
 function defaultState(){
   return {
-    version:2, name:"未命名工程", items:[], persons:{}, categories:[], rules:[], docs:[],
+    version:2, name:"未命名工程", items:[], persons:{}, categories:[], rules:[], docs:[], mainParked:[],
     filters:{commandHide:false,imageHide:false,emojiRowHide:false,offTopicHide:false,timeHide:false,userIdHide:false,yearHide:false,textIndentAll:false},
     typo:{cats:["idiom","word","phrase","variant","custom"],minLevel:"suspect",customSrc:"",ignoreSrc:"",visible:true},
     houseRule:0, normalLabel:"成功", diceMode:"rewrite",
@@ -845,6 +852,7 @@ function unwrapTypoHtml(html){
 function saveState(){
   try{
     const payload = clone(S); payload.typoHits=null;
+    payload.docs=(S.docs||[]).map(d=>({id:d.id,name:d.name,created:d.created,mtime:d.mtime,ids:(d.items||[]).map(x=>x.id)}));
     // 撤回栈只保留在当前会话，不写入 localStorage；可重建的报告也不落盘
     payload.undo=[]; payload.redo=[]; payload.lastReport="";
     let json=JSON.stringify(payload);
@@ -874,7 +882,8 @@ function snap(){
     appliedPresets:clone(S.appliedPresets),activePreset:S.activePreset,
     markDel:clone(S.markDel),selected:clone(S.selected),page:S.page,
     customPresets:clone(S.customPresets||[]),chapters:clone(S.chapters||[]),chapLeader:S.chapLeader,disp:pickDisp(),mergeOrder:clone(S.mergeOrder||[]),
-    docs:(S.docs||[]).map(d=>Object.assign({},d)),mergeSkipMain:!!S.mergeSkipMain,
+    docs:(S.docs||[]).map(d=>({id:d.id,name:d.name,created:d.created,mtime:d.mtime,ids:(d.items||[]).map(x=>x.id)})),
+    mainParked:clone(S.mainParked||[]),mergeSkipMain:!!S.mergeSkipMain,
     main:(S.viewVol&&S.viewVol!=="main")?clone(S.items):null};
 }
 function applySnap(u){
@@ -882,9 +891,16 @@ function applySnap(u){
   S.appliedPresets=u.appliedPresets||[];S.activePreset=u.activePreset||null;
   S.markDel=u.markDel;S.selected=u.selected;S.page=u.page;S.typoHits=null;
   S.customPresets=clone(u.customPresets||[]);S.chapters=clone(u.chapters||[]);S.chapLeader=u.chapLeader||"hyphen";applyDisp(u.disp);S.mergeOrder=Array.isArray(u.mergeOrder)?clone(u.mergeOrder):[];
-  S.docs=Array.isArray(u.docs)?u.docs.map(d=>Object.assign({},d)):[];
+  S.mainParked=clone(u.mainParked||[]);
   S.mergeSkipMain=!!u.mergeSkipMain;
   if(u.main)S.items=clone(u.main);
+  const byId=new Map(S.items.map(it=>[it.id,it]));
+  (S.mainParked||[]).forEach(it=>{if(!byId.has(it.id))byId.set(it.id,it)});
+  S.docs=Array.isArray(u.docs)?u.docs.map(d=>{
+    const ids=Array.isArray(d.ids)?d.ids:(Array.isArray(d.items)?d.items.map(x=>x.id):[]);
+    return Object.assign({},d,{items:ids.map(id=>byId.get(id)).filter(Boolean)});
+  }):[];
+  S.docs.forEach(d=>{delete d.ids});
 }
 function pushUndo(label){
   S.undo.push(Object.assign({label},snap()));
@@ -1058,7 +1074,7 @@ function importSybilDocs(snap){
   if(!docs.length)throw new Error("外链里没有可导入的内容");
   pushUndo("导入秘密团外链");
   S.docs=S.docs.concat(docs);
-  S.mergeOrder=[];
+  S.mergeOrder=[];rebuildMerged();
   setTab("merge");renderNav();refresh(true);
   return docs.length;
 }
@@ -1067,11 +1083,14 @@ function addItems(items,mode,docName){
   autoAssignRoles(items);
   if(mode==="newdoc"){
     S.docs.push({id:uid(),name:docName||("文档 "+(S.docs.length+1)),items:clone(items),created:Date.now()});
-    toast("已加入拼接池（共 "+S.docs.length+" 个文档），到「拼接 Log」排序","ok");
+    rebuildMerged();
+    toast("已加入拼接池（共 "+S.docs.length+" 个文档），主界面已按当前顺序显示","ok");
   }else if(mode==="overwrite"){
-    pushUndo("覆盖导入");S.items=clone(items);S.page=1;S.selected=[];S.markDel=[];S.typoHits=null;
+    pushUndo("覆盖导入");if(S.docs.length){S.docs=[];S.mergeOrder=[];S.mainParked=[];S.mergeSkipMain=false}
+    S.items=clone(items);S.page=1;S.selected=[];S.markDel=[];S.typoHits=null;
   }else{
-    pushUndo("追加导入");const base=S.items.length;items.forEach((it,i)=>it.seq=base+i);S.items=S.items.concat(items);
+    pushUndo("追加导入");if(S.docs.length){S.docs=[];S.mergeOrder=[];S.mainParked=[];S.mergeSkipMain=false;S.items=S.items.filter(it=>!it.__divider)}
+    const base=S.items.length;items.forEach((it,i)=>it.seq=base+i);S.items=S.items.concat(items);
   }
   refresh(true);
 }
@@ -1876,7 +1895,7 @@ function renderLog(){
     renderStatus();return;
   }
   const vname=S.viewVol==="main"?"主页（最终稿）":((currentVol()&&currentVol().name)||"主页");
-  const head=pendingBarHtml()+pickBar+'<div class="log-title">'+esc(vname)+' · '+esc(S.name)+' · 共 '+V().length+' 条 · 当前显示 '+total+' 条'+(S.typoHits?' · 错别字高亮已开启':'')+'</div>';
+  const head=pendingBarHtml()+pickBar+'<div class="log-title">'+esc(vname)+' · '+esc(S.name)+' · 共 '+V().length+' 条 · 当前显示 '+total+' 条'+(S.docs.length?' · 实时拼接 '+S.docs.length+' 篇':'')+(S.typoHits?' · 错别字高亮已开启':'')+'</div>';
   const bounds=segBounds();
   const chapMap={};if(S.viewVol==="main")chapterList().forEach(c=>{(chapMap[c.itemId]=chapMap[c.itemId]||[]).push(c)});
   $("#logBody").innerHTML=head+(list.length?list.map(it=>{
@@ -1907,7 +1926,7 @@ function bindImgErrors(){
   });
 }
 function renderAll(panel){renderTabbar();renderNav();renderToolbar();renderLog();if(panel!==false)renderPanel();updateUndoButtons();saveSoon()}
-function refresh(panel){syncSegRules();renderTabbar();renderToolbar();renderLog();if(panel)renderPanel();updateUndoButtons();saveSoon()}
+function refresh(panel){commitMergeEdits();syncSegRules();renderTabbar();renderToolbar();renderLog();if(panel)renderPanel();updateUndoButtons();saveSoon()}
 function setTab(t){
   S.tab=t;
   const want=(t==="delete")?"delete":(S.mode==="delete"?"browse":S.mode);
@@ -2381,7 +2400,7 @@ function docRows(){
   return rows.map((d,i)=>{
     const k=timeKeyOf(d.items,d.mtime,d.created);
     const tag=(k.src==="log"?"log":"文件")+" "+fmtDateQQ(k.key).slice(5,16);
-    return '<div class="doc-item"><span class="dn">'+esc(d.name)+'</span><span class="dm">'+(d.items||[]).length+' 条</span>'+
+    return '<div class="doc-item" draggable="true" data-doc="'+esc(d.id)+'" title="按住行首 ⠿ 拖动调整先后"><span class="dh">⠿</span><span class="dn">'+esc(d.name)+'</span><span class="dm">'+(d.items||[]).length+' 条</span>'+
       '<span class="dm" title="排序依据：'+esc(keyLabel(k))+'">'+esc(tag)+'</span>'+
       (d.main?'<span class="chip">主</span><button class="mini" data-act="docSkipMain" title="不参与拼接">×</button>':'')+
       (i>0?'<button class="mini" data-act="docUp" data-i="'+i+'" title="上移">↑</button>':'')+
@@ -2447,24 +2466,24 @@ import:()=>'<h3>导入 Log</h3><p class="sub">支持直接加载染色器链接�
   '<div class="sw"><label>上传文件放进拼接池<small>关掉才按「导入方式」合并成一个 log</small></label><div class="tg '+(S.fileToPool?"on":"")+'" data-act="fileToPool"></div></div>'+
   (S.docs.length?'<div class="row" style="margin-top:6px"><button class="btn sm primary grow" data-act="tab" data-v="merge">去「拼接 Log」查看 / 排序（'+S.docs.length+' 篇）</button></div>':'')+
   '<div class="hint" style="margin-top:6px">上传的文件<b>默认各自成为一篇加入拼接池</b>，按时间排序，远的在前。关掉下方开关才按「导入方式」合并。<br>Word .docx 可直接上传；纯二进制 .doc 请先在 Word 里另存为 .docx 或 .txt。</div></div>'+
-  '<div class="sec"><div class="sec-t">当前</div><div class="hint">主文档 '+S.items.length+' 条 · 拼接池 '+S.docs.length+' 个文档</div></div>',
+  '<div class="sec"><div class="sec-t">当前</div><div class="hint">当前稿 '+S.items.length+' 条 · 拼接池 '+S.docs.length+' 篇</div></div>',
 
-merge:()=>'<h3>拼接 Log</h3><p class="sub">换骰子、分段记录时，直接贴链接把多个 log 排好先后，预览后一键合并；也可以在「导入 Log」里选「加入拼接池」，或一次上传多个文件让它们各自成为一篇。</p>'+
+merge:()=>'<h3>拼接 Log</h3><p class="sub">多篇 log 按下面的顺序实时拼在主界面里，拖动或用箭头调整先后，主界面立刻跟着变；编辑、删除、导出都直接作用在这份拼接结果上。</p>'+
   '<div class="sec"><div class="sec-t">用链接添加文档</div>'+
   '<div class="field"><label>染色器链接 <span class="hint">（每行一个，# 后面是密码；按贴的顺序加入）</span></label>'+
   '<textarea id="mergeLinks" placeholder="http://log.weizaima.com/?key=……#密码\nhttp://log.weizaima.com/?key=……#密码"></textarea></div>'+
   '<div class="row"><button class="btn primary grow" data-act="mergeAddLinks">加入拼接池</button>'+
   '<button class="btn sm" data-act="mergeClearLinks">清空链接</button></div>'+
   '<div id="mergeLog" class="hint mono" style="background:var(--panel2);border:1px solid var(--line);border-radius:7px;padding:8px;min-height:30px;max-height:110px;overflow:auto;margin-top:8px"></div>'+
-  '<div class="hint" style="margin-top:6px">默认主文档在最前，其余按加入顺序。可用箭头调整，或点「按时间排序」。</div></div>'+
+  '<div class="hint" style="margin-top:6px">默认主文档在最前，其余按加入顺序。按住行首 ⠿ 拖动，或用箭头调整，或点「按时间排序」。</div></div>'+
   '<div class="sec"><div class="sec-t">文档顺序（自上而下 = 先后）</div>'+
   '<div class="row" style="margin-bottom:5px"><button class="btn sm primary" data-act="mergeSort">按时间排序</button>'+(S.mergeSkipMain?'<button class="btn sm" data-act="docRestoreMain">＋ 主文档</button>':'')+'</div>'+
   docRows()+
-  '<div class="hint" style="margin:6px 0">每行标注排序用的时间来源。</div></div>'+
+  '<div class="hint" style="margin:6px 0">自上而下 = 主界面里的先后。每行标注排序用的时间来源。</div></div>'+
   '<div class="sec"><div class="sec-t">选项</div>'+
   '<div class="sw"><label>在文档之间插入分隔标记<small>自动创建一个「章节分隔」分类条目</small></label><div class="tg '+(S.mergeDivider?"on":"")+'" data-act="mergeDivider"></div></div>'+
-  '<div class="row"><button class="btn grow" data-act="mergePreview">预览拼接结果</button>'+
-  '<button class="btn primary grow" data-act="mergeConfirm">确认拼接</button></div></div>',
+  '<div class="row"><button class="btn grow" data-act="mergePreview">查看拼接详情</button>'+
+  '<button class="btn grow" data-act="mergeConfirm">定稿（清空拼接池）</button></div></div>',
 
 roles:()=>'<h3>角色 / 分类</h3><p class="sub">标记谁是 KP、谁是 PL、谁是骰子；把忘记加括号的场外发言手动归类；新建自定义分类单独操控。</p>'+
   '<div class="sec"><div class="sec-t">人物（灰框里改名 / 下拉标身份）</div>'+personRows()+
@@ -2932,27 +2951,54 @@ function timeKeyOf(items,mtime,created){
 function keyLabel(k){
   return ({log:"log 内时间",file:"文件修改时间",add:"加入时间"}[k.src]||"时间")+" "+fmtDateQQ(k.key);
 }
-/* ===================== 拼接 ===================== */
-function mergeOrder(){
-  const ids=[...(S.mergeSkipMain?[]:["MAIN"]),...S.docs.map(d=>d.id)];
+/* ===================== 拼接（实时） ===================== */
+/* 拼接池非空时，S.items 就是「按当前顺序拼好的最终稿」；S.docs[].items 与它共享同一批行对象。
+   主界面 V() 完全不用改：编辑 / 删除 / 过滤 / 导出 / 撤回全部自动作用在最终稿上。 */
+function mergeOwnedIds(){
+  const set=new Set();(S.docs||[]).forEach(d=>(d.items||[]).forEach(it=>set.add(it.id)));return set;
+}
+function mergeFreeItems(){
+  const owned=mergeOwnedIds();
+  const inMain=S.items.filter(it=>!it.__divider&&!owned.has(it.id));
+  const seen=new Set(inMain.map(x=>x.id));
+  const parked=(S.mainParked||[]).filter(it=>!it.__divider&&!owned.has(it.id)&&!seen.has(it.id));
+  return inMain.concat(parked);
+}
+function dividerItem(name){
+  let c=S.categories.find(c=>c.name==="章节分隔");
+  if(!c){c={id:uid(),name:"章节分隔",color:"#8991a5",visible:true};S.categories.push(c)}
+  return {id:uid(),seq:0,nickname:"—— "+name+" ——",uid:"",time:0,message:"",isDice:false,
+    role:"",cat:"cat:"+c.id,manualOOC:null,hidden:false,html:"",custom:true,__divider:true};
+}
+function mergeOrder(free){
+  const ids=[...(S.mergeSkipMain?[]:["MAIN"]),...(S.docs||[]).map(d=>d.id)];
   let order=Array.isArray(S.mergeOrder)?S.mergeOrder.filter(id=>ids.includes(id)):[];
   ids.forEach(id=>{if(!order.includes(id))order.push(id)});
   S.mergeOrder=order;
-  return order.map(id=>id==="MAIN"?{id:"MAIN",name:"当前主文档",items:S.items,main:true}:S.docs.find(d=>d.id===id));
+  const fr=free||mergeFreeItems();
+  return order.map(id=>id==="MAIN"?{id:"MAIN",name:"当前主文档",items:fr,main:true}:(S.docs||[]).find(d=>d.id===id)).filter(Boolean);
 }
-function mergedItems(){
-  const out=[];
-  mergeOrder().forEach((d,i)=>{
-    if(i>0&&S.mergeDivider){
-      let c=S.categories.find(c=>c.name==="章节分隔");
-      if(!c){c={id:uid(),name:"章节分隔",color:"#8991a5",visible:true};S.categories.push(c)}
-      out.push({id:uid(),seq:0,nickname:"—— "+d.name+" ——",uid:"",time:0,message:"",isDice:false,
-        role:"",cat:"cat:"+c.id,manualOOC:null,hidden:false,html:"",custom:true});
-    }
-    out.push(...clone(d.items||[]));
+/* 文档增删 / 排序后，按当前顺序把各篇的行重排进 S.items，并生成分隔标记。 */
+function rebuildMerged(){
+  const free=mergeFreeItems();
+  S.mainParked=S.mergeSkipMain?free:[];
+  const rows=mergeOrder(free),out=[];
+  rows.forEach((d,i)=>{
+    if(i>0&&S.mergeDivider)out.push(dividerItem(d.name));
+    (d.items||[]).forEach(it=>out.push(it));
   });
-  out.forEach((x,i)=>x.seq=i);return out;
+  out.forEach((x,i)=>x.seq=i);
+  S.items=out;
 }
+/* 结构性编辑（删行 / 行拖拽）后把 S.items 的增删与顺序同步回各文档；属性编辑因引用共享自动生效。 */
+function commitMergeEdits(){
+  if(!(S.docs||[]).length||runtime._muteCommit)return;
+  S.docs.forEach(d=>{
+    const ids=new Set((d.items||[]).map(x=>x.id));
+    d.items=S.items.filter(it=>ids.has(it.id));
+  });
+}
+function mergedItems(){return S.items}
 
 /* ===================== 插入 / 图片 ===================== */
 function makeItem(o){
@@ -3740,6 +3786,7 @@ function copyRich(){
 /* ===================== 工程 ===================== */
 function exportProject(){
   const payload=clone(S);payload.typoHits=null;
+  payload.docs=(S.docs||[]).map(d=>({id:d.id,name:d.name,created:d.created,mtime:d.mtime,ids:(d.items||[]).map(x=>x.id)}));
   download((S.name||"工程").replace(/[\\/:*?"<>|]/g,"_")+".工程.json",JSON.stringify(payload),"application/json;charset=utf-8");
   toast("工程已导出","ok");
 }
@@ -3803,6 +3850,17 @@ function normalizeState(){
     if(r.pid===undefined)r.pid=null;
     if((r.k==="fontSize"||r.k==="nameFontSize")&&/px$/i.test(String(r.v||"")))r.v=legacySizePt(r.v);
   });
+  /* 实时拼接：docs 落盘只存行 id，载入后按 id 与主页 S.items 重建共享引用。
+     旧工程 docs.items 自带内容而 S.items 不含，rebuildMerged() 会把它们并进主页。 */
+  S.items=Array.isArray(S.items)?S.items:[];
+  S.mainParked=Array.isArray(S.mainParked)?S.mainParked:[];
+  const byId=new Map(S.items.map(it=>[it.id,it]));
+  (S.docs||[]).forEach(d=>{
+    if(Array.isArray(d.ids)&&!Array.isArray(d.items)){d.items=d.ids.map(id=>byId.get(id)).filter(Boolean);delete d.ids}
+    else if(Array.isArray(d.items))d.items=d.items.map(x=>byId.get(x.id)||x);
+  });
+  (S.docs||[]).forEach(d=>(d.items||[]).forEach(it=>{if(!byId.has(it.id))byId.set(it.id,it)}));
+  if(S.docs.length)rebuildMerged();
 }
 
 /* ===================== 行菜单 ===================== */
@@ -3924,7 +3982,7 @@ parsePaste:()=>{
   }
 },
 pickFile:()=>$("#fileInput").click(),
-mergeDivider:()=>{S.mergeDivider=!S.mergeDivider;refresh(true)},
+mergeDivider:()=>{S.mergeDivider=!S.mergeDivider;rebuildMerged();refresh(true)},
 fileToPool:()=>{S.fileToPool=!S.fileToPool;refresh(true);toast(S.fileToPool?"上传的文件会分别进拼接池":"上传的文件会按「导入方式」合并","ok")},
 mergeSort:()=>{
   const rows=mergeOrder();
@@ -3934,17 +3992,19 @@ mergeSort:()=>{
     const ka=timeKeyOf(a.items,a.mtime,a.created),kb=timeKeyOf(b.items,b.mtime,b.created);
     return ka.key-kb.key||String(a.name||"").localeCompare(String(b.name||""),"zh-CN");
   }).map(d=>d.id);
-  refresh(true);toast("已按时间排序","ok");
+  rebuildMerged();refresh(true);toast("已按时间排序","ok");
 },
 docUp:(el)=>{mergeOrder();const i=+el.dataset.i;if(i<=0){toast("已经在最前");return}
-  pushUndo("上移文档");const a=S.mergeOrder[i],b=S.mergeOrder[i-1];S.mergeOrder[i]=b;S.mergeOrder[i-1]=a;refresh(true)},
+  pushUndo("上移文档");const a=S.mergeOrder[i],b=S.mergeOrder[i-1];S.mergeOrder[i]=b;S.mergeOrder[i-1]=a;rebuildMerged();refresh(true)},
 docDown:(el)=>{mergeOrder();const i=+el.dataset.i;if(i>=S.mergeOrder.length-1){toast("已经在最后");return}
-  pushUndo("下移文档");const a=S.mergeOrder[i],b=S.mergeOrder[i+1];S.mergeOrder[i]=b;S.mergeOrder[i+1]=a;refresh(true)},
+  pushUndo("下移文档");const a=S.mergeOrder[i],b=S.mergeOrder[i+1];S.mergeOrder[i]=b;S.mergeOrder[i+1]=a;rebuildMerged();refresh(true)},
 docDel:(el)=>{mergeOrder();const i=+el.dataset.i,id=S.mergeOrder[i];
   if(!id||id==="MAIN")return;
-  pushUndo("移除文档");S.docs=S.docs.filter(d=>d.id!==id);S.mergeOrder=[];refresh(true);toast("已从拼接池移除")},
-docSkipMain:()=>{pushUndo("排除主文档");S.mergeSkipMain=true;S.mergeOrder=[];refresh(true)},
-docRestoreMain:()=>{pushUndo("加入主文档");S.mergeSkipMain=false;S.mergeOrder=[];refresh(true)},
+  const doc=S.docs.find(d=>d.id===id),gone=new Set((doc&&doc.items||[]).map(x=>x.id));
+  pushUndo("移除文档");S.docs=S.docs.filter(d=>d.id!==id);S.items=S.items.filter(it=>!gone.has(it.id));
+  S.mergeOrder=[];rebuildMerged();refresh(true);toast("已从拼接池移除")},
+docSkipMain:()=>{pushUndo("排除主文档");S.mergeSkipMain=true;S.mergeOrder=[];rebuildMerged();refresh(true)},
+docRestoreMain:()=>{pushUndo("加入主文档");S.mergeSkipMain=false;S.mergeOrder=[];rebuildMerged();refresh(true)},
 mergeAddLinks:async(el)=>{
   const box=$("#mergeLinks"),raw=box?box.value.trim():"";
   if(!raw){toast("请先粘贴至少一个 log 链接","err");return}
@@ -3965,7 +4025,7 @@ mergeAddLinks:async(el)=>{
         ok++;log("  ✓ "+r.items.length+" 条 → 拼接池");
       }catch(e){log("  × 失败："+e.message)}
     }
-    S.mergeOrder=[];
+    S.mergeOrder=[];rebuildMerged();
     refresh(true);
     const a=$("#mergeLog");if(a)a.innerHTML=out.map(esc).join("<br>");
     if(ok)toast("已加入 "+ok+" 个 log 到拼接池","ok");
@@ -3977,14 +4037,15 @@ mergePreview:()=>{
   const list=mergeOrder();let html='<table class="prev"><tr><th>顺序</th><th>文档</th><th>条数</th><th>开头内容</th><th>结尾内容</th></tr>';
   list.forEach((d,i)=>{const its=d.items||[];
     html+='<tr><td>'+(i+1)+'</td><td>'+esc(d.name)+'</td><td>'+its.length+'</td><td>'+esc(plainText(its[0]||{}).slice(0,50))+'</td><td>'+esc(plainText(its[its.length-1]||{}).slice(0,50))+'</td></tr>'});
-  html+='</table><div class="hint" style="margin-top:10px">合并后共 '+mergedItems().length+' 条'+(S.mergeDivider?'（含分隔标记）':'')+'。</div>';
-  modal("拼接预览",html,'<button class="btn" data-act="modalClose">取消</button><button class="btn primary" data-act="mergeConfirm">确认拼接</button>',true);
+  html+='</table><div class="hint" style="margin-top:10px">主界面已按此顺序实时显示，共 '+S.items.length+' 条'+(S.mergeDivider?'（含分隔标记）':'')+'。在左侧拖动文档即可调整。</div>';
+  modal("拼接详情",html,'<button class="btn" data-act="modalClose">关闭</button>',true);
 },
 mergeConfirm:()=>{
   if(!S.docs.length){toast("拼接池为空","err");return}
-  pushUndo("拼接 Log");S.items=mergedItems();S.docs=[];S.mergeOrder=[];S.mergeSkipMain=false;
+  pushUndo("结束拼接");
+  S.docs=[];S.mergeOrder=[];S.mergeSkipMain=false;S.mainParked=[];
   S.page=1;S.selected=[];S.markDel=[];S.typoHits=null;S.viewVol="main";S.activeVol="main";S.tab="import";
-  closeModal();renderNav();refresh(true);toast("拼接完成：共 "+S.items.length+" 条","ok");
+  closeModal();renderNav();refresh(true);toast("已定稿：当前顺序保留为主文档，拼接池已清空（可撤回）","ok");
 },
 catAdd:()=>{const n=$("#newCatName").value.trim(),c=$("#newCatColor").value;if(!n){toast("请输入分类名","err");return}
   S.categories.push({id:uid(),name:n,color:c,visible:true});refresh(true);toast("已新建分类："+n,"ok")},
@@ -4397,6 +4458,48 @@ inlineSize:(el)=>{if(el.value)applyInline("size",el.value)}
 
 /* ===================== 事件绑定 ===================== */
 /* 点顶部格式按钮时阻止 mousedown 默认行为，避免正文选区被收起 */
+/* 拼接文档拖动排序：改 mergeOrder 后立刻重排 S.items，主界面实时跟着变 */
+let _docDrag=null;
+function reorderDocDrag(from,to,before){
+  mergeOrder();
+  const ids=S.mergeOrder.filter(x=>x!==from);
+  let i=ids.indexOf(to);if(i<0)i=ids.length-1;
+  ids.splice(before?i:i+1,0,from);
+  pushUndo("拖动调整文档顺序");
+  S.mergeOrder=ids;rebuildMerged();refresh(true);
+  toast("已调整顺序，主界面已实时更新","ok");
+}
+document.addEventListener("dragstart",e=>{
+  const it=e.target&&e.target.closest?e.target.closest(".doc-item[data-doc]"):null;
+  if(!it)return;
+  _docDrag=it.dataset.doc;it.classList.add("dragging");
+  try{e.dataTransfer.effectAllowed="move";e.dataTransfer.setData("text/plain",_docDrag)}catch(err){}
+});
+document.addEventListener("dragover",e=>{
+  const it=e.target&&e.target.closest?e.target.closest(".doc-item[data-doc]"):null;
+  if(!it||!_docDrag)return;
+  e.preventDefault();
+  try{e.dataTransfer.dropEffect="move"}catch(err){}
+  document.querySelectorAll(".doc-item").forEach(x=>x.classList.remove("drop-before","drop-after"));
+  if(it.dataset.doc!==_docDrag){
+    const r=it.getBoundingClientRect();
+    it.classList.add(e.clientY<r.top+r.height/2?"drop-before":"drop-after");
+  }
+});
+document.addEventListener("drop",e=>{
+  const it=e.target&&e.target.closest?e.target.closest(".doc-item[data-doc]"):null;
+  if(!it||!_docDrag)return;
+  e.preventDefault();
+  const from=_docDrag,to=it.dataset.doc;
+  const r=it.getBoundingClientRect(),before=e.clientY<r.top+r.height/2;
+  _docDrag=null;
+  document.querySelectorAll(".doc-item").forEach(x=>x.classList.remove("dragging","drop-before","drop-after"));
+  if(from!==to)reorderDocDrag(from,to,before);
+});
+document.addEventListener("dragend",()=>{
+  _docDrag=null;
+  document.querySelectorAll(".doc-item").forEach(x=>x.classList.remove("dragging","drop-before","drop-after"));
+});
 document.addEventListener("mousedown",e=>{
   const b=e.target.closest("[data-keep-sel]");
   if(b&&b.tagName==="BUTTON")e.preventDefault();
@@ -4453,15 +4556,14 @@ document.addEventListener("change",e=>{
           if(pt){try{pt.scrollIntoView({block:"center"})}catch(e){}}
           return;
         }
-        /* 多文件：一律各自成为一篇加入拼接池（按时间排好），不再合并进主文档。
-           同时导入多个文件就是为了在「拼接 Log」里排序 / 预览 / 确认拼接；单文件才按「导入方式」走。 */
+        /* 多文件：各自成为一篇加入拼接池，主界面实时按当前顺序显示；单文件才按「导入方式」走。 */
         if(good.length&&(S.fileToPool||good.length>1)){
           pushUndo("多文件加入拼接池");
           good.forEach(p=>{autoAssignRoles(p.items);
             S.docs.push({id:uid(),name:p.name,items:clone(p.items),created:Date.now(),mtime:p.file.lastModified||Date.now()})});
-          S.mergeOrder=[];refresh(true);
+          S.mergeOrder=[];rebuildMerged();refresh(true);
           setImportLog('<b>已加入拼接池 '+good.length+' 篇</b>'+rows+
-            '<div class="hint" style="margin-top:5px">在「拼接 Log」里排序后点「确认拼接」。</div>');
+            '<div class="hint" style="margin-top:5px">主界面已按当前顺序显示，在「拼接 Log」里拖动即可调整。</div>');
           toast("已加入 "+good.length+" 篇到拼接池","ok");
           if(good.length>1)setTab("merge");
           return;
