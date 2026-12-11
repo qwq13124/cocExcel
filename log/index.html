@@ -259,6 +259,12 @@ input[type=file]{display:none}
 .seg-mark .btn{margin-left:auto}
 .vol-fab{position:fixed;right:22px;bottom:22px;z-index:45;padding:10px 18px;border:none;border-radius:24px;background:var(--brand);color:#fff;font-size:13px;font-weight:700;box-shadow:var(--shadow)}
 .vol-fab:hover{background:var(--brand-ink)}
+/* 右下角常驻工具：避开挑选模式的 .vol-fab（bottom:22px） */
+.float-tools{position:fixed;right:18px;bottom:76px;z-index:60;display:flex;flex-direction:column;align-items:flex-end;gap:7px}
+.float-tools button{border:1px solid var(--line);background:var(--panel);color:var(--ink2);border-radius:20px;padding:7px 13px;font-size:12px;font-weight:600;box-shadow:var(--shadow);cursor:pointer}
+.float-tools button:hover{border-color:var(--brand);color:var(--brand-ink);background:var(--brand-soft)}
+.float-tools .ft-main{background:var(--brand);color:#fff;border-color:var(--brand)}
+.float-tools .ft-main:hover{background:var(--brand-ink);color:#fff}
 /* 分页挑选：工具条 / 行内按钮 / 选中态。挑选直接在右侧主预览区完成 */
 .vol-pickbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:var(--panel);
   border:1px solid var(--brand);border-left:4px solid var(--brand);border-radius:8px;
@@ -394,8 +400,8 @@ table.prev td.after{color:var(--green)}
 <body>
 <div class="app">
   <header class="topbar">
-    <div class="brand"><span class="brand-mark"></span><div><b>跑团 Log 整理台</b><small>TRPG LOG STUDIO · 2026.12.08</small></div></div>
-    <button class="contact" data-act="copyQQ" title="点击复制 QQ 号，方便联系 / 反馈">QQ：<b>309219549</b></button>
+    <div class="brand"><span class="brand-mark"></span><div><b>跑团 Log 整理台</b><small>TRPG LOG STUDIO · 2026.12.11</small></div></div>
+    <button class="contact" data-act="copyQQ" title="点击复制 QQ 号，方便联系">QQ：<b>309219549</b></button>
     <input id="projName" class="proj-name" value="未命名工程" title="工程名称">
     <div class="top-status"><span class="dot-ok" id="saveDot"></span><span id="saveStatus">本地自动保存已开启</span></div>
     <div class="top-actions">
@@ -421,6 +427,9 @@ table.prev td.after{color:var(--green)}
   </div>
 </div>
 <div class="float-bar" id="floatBar"></div>
+<div class="float-tools">
+  <button class="ft-main" data-act="openSybil" title="友链：秘密团log拼接">秘密团log拼接</button>
+</div>
 <div id="modalRoot"></div>
 <div id="toastRoot"></div>
 
@@ -429,6 +438,8 @@ table.prev td.after{color:var(--green)}
 /* ===================== 常量 ===================== */
 const LS_KEY = "trpg_log_studio_v1";
 const API_BASE = "https://dice-api.weizaima.com/dice/api/load_data";
+const SYBIL_HOME = "https://merge.sybildice.top/";
+const SYBIL_API = "https://merge.sybildice.top/api/load/";
 const LINK_PLACEHOLDER = "http://log.weizaima.com/?key=……#密码";
 
 const HOUSE_RULES = [
@@ -1009,6 +1020,47 @@ function autoAssignRoles(items){
   });
   // 自动配色
   sorted.forEach((n,i)=>{if(!S.persons[n].color)S.persons[n].color=PALETTE[i%PALETTE.length]});
+}
+function sybilId(u){
+  const m=String(u||"").match(/^https?:\/\/merge\.sybildice\.top\/v\/([A-Za-z0-9_-]+)/i)
+       ||String(u||"").match(/(?:^|\/)v\/([A-Za-z0-9_-]+)/);
+  return m?m[1]:"";
+}
+function importSybilDocs(snap){
+  const groups=snap.groups||[],raw=snap.items||[];
+  const pName=snap.personName||{},colors=snap.colors||{},hidden=snap.personHidden||{};
+  const byG=new Map();
+  raw.forEach(r=>{
+    const g=Number(r.g)||0;
+    if(groups[g]&&groups[g].visible===false)return;
+    const q=String(r.q||"");
+    if(q&&hidden[q])return;
+    if(!byG.has(g))byG.set(g,[]);
+    byG.get(g).push(r);
+  });
+  const docs=[];
+  [...byG.keys()].sort((a,b)=>a-b).forEach(g=>{
+    const arr=byG.get(g).slice().sort((a,b)=>(Number(a.t||0)+Number(a.o||0))-(Number(b.t||0)+Number(b.o||0)));
+    const its=arr.map((r,i)=>({
+      id:uid(),seq:i,nickname:String(pName[String(r.q||"")]||r.n||"?"),uid:String(r.q||""),
+      time:Number(r.t||0)+Number(r.o||0),message:String(r.m||"").replace(/\r\n/g,"\n").replace(/\n+$/,""),
+      isDice:!!r.d,role:"",cat:"",manualOOC:null,hidden:false,html:"",custom:false
+    }));
+    if(!its.length)return;
+    its.forEach(it=>{
+      if(!S.persons[it.nickname])S.persons[it.nickname]={role:"",color:"",style:{}};
+      const c=colors[it.uid];
+      if(!S.persons[it.nickname].color&&c&&/^#[0-9a-f]{6}$/i.test(c))S.persons[it.nickname].color=c.toLowerCase();
+    });
+    autoAssignRoles(its);
+    docs.push({id:uid(),name:(groups[g]&&groups[g].label)||("分群 "+(g+1)),items:its,created:Date.now()});
+  });
+  if(!docs.length)throw new Error("外链里没有可导入的内容");
+  pushUndo("导入秘密团外链");
+  S.docs=S.docs.concat(docs);
+  S.mergeOrder=[];
+  setTab("merge");renderNav();refresh(true);
+  return docs.length;
 }
 function addItems(items,mode,docName){
   if(!items.length){toast("没有可导入的内容","err");return}
@@ -1715,7 +1767,7 @@ function nameGapText(it){return hasName(it)&&S.nameSpace!==false?' ':''}
 
 /* ===================== 渲染 ===================== */
 const NAV_GROUPS = [
-  ["导入与文档",[["import","导入 Log"],["volumes","分页 / 素材页"],["merge","拼接 Log"],["export","保存 / 导出"],["chapter","章节设置"]]],
+  ["导入与文档",[["import","导入 Log"],["volumes","分页 / 素材页"],["merge","拼接 Log"],["chapter","章节设置"],["export","保存 / 导出"]]],
   ["标注与角色",[["roles","角色 / 分类"],["delete","删除模式"],["insert","插入内容"]]],
   ["排版与外观",[["layout","排版 / 配色"],["filter","过滤"],["image","图片"]]],
   ["文本工具",[["dice","骰子速筛"],["typo","错别字"],["find","查找替换"]]]
@@ -2385,7 +2437,7 @@ import:()=>'<h3>导入 Log</h3><p class="sub">支持直接加载染色器链接�
   '<button class="btn primary" data-act="loadLink">加载</button></div></div>'+
   '<div class="row" style="margin-bottom:8px"><button class="btn sm" data-act="copyApi">复制 API 地址（备用）</button>'+
   '<button class="btn sm" data-act="clearLink">清空链接</button></div>'+importLogArea()+
-  '<div class="hint" style="margin-top:6px">若浏览器阻止跨域，可点「复制 API 地址」在浏览器打开，把返回的 JSON 粘到下面「方式二」。</div></div>'+
+  '<div class="hint" style="margin-top:6px">支持秘密团拼接外链导入</div></div>'+
   '<div class="sec"><div class="sec-t">方式二 · 粘贴文本 / API 响应</div>'+
   '<div class="grid2"><div class="field"><label>识别格式</label><select data-chg="importFormat">'+IMPORT_FORMATS.map(([v,l])=>'<option value="'+v+'" '+(S.importFormat===v?"selected":"")+'>'+l+'</option>').join("")+'</select></div>'+
   '<div class="field"><label>导入方式 <span class="hint">（粘贴 / 链接）</span></label><select data-chg="importMode">'+[["append","追加到当前"],["overwrite","覆盖当前"],["newdoc","加入拼接池"]].map(([v,l])=>'<option value="'+v+'" '+(S.importMode===v?"selected":"")+'>'+l+'</option>').join("")+'</select></div></div>'+
@@ -3774,6 +3826,12 @@ function openRowMenu(id){
 
 /* ===================== 行为分发 ===================== */
 const ACT = {
+openSybil:()=>modal("秘密团log拼接",
+  '<p class="sub">不喜欢现在的拼接模式？秘密团log拼接，链接指路：</p>'+
+  '<div class="hint mono" style="background:var(--panel2);border:1px solid var(--line);border-radius:7px;padding:10px;word-break:break-all">'+
+  '<a href="'+SYBIL_HOME+'" target="_blank" rel="noopener">'+SYBIL_HOME+'</a></div>',
+  '<button class="btn" data-act="sybilCopy">复制链接</button><button class="btn" data-act="modalClose">关闭</button>'),
+sybilCopy:()=>copyText(SYBIL_HOME,"链接已复制"),
 copyQQ:()=>copyText("309219549","QQ 号已复制"),
 chapterArm:()=>{if(S.viewVol!=="main"){toast("请先切回主页再插入章节","err");return}
   runtime.chapterSplit=null;runtime.chapterArmed=true;refresh();toast("现在点击 log 里任意一行，设为新章节的起点","ok")},
@@ -3807,6 +3865,8 @@ openExport:()=>modal("导出","<div class='hint' style='margin-bottom:12px'>导�
 clearLink:()=>{S.url="";const i=$("#linkInput");if(i)i.value="";saveSoon();toast("链接已清空")},
 copyApi:()=>{const u=($("#linkInput")?$("#linkInput").value:S.url)||"";
   if(!u.trim()){toast("请先在上方填入 log 链接","err");return}
+  const sid=sybilId(u);
+  if(sid){copyText(SYBIL_API+encodeURIComponent(sid),"API 地址已复制");return}
   const {key,pwd}=parseLink(u);if(!key){toast("链接里没找到 key","err");return}
   copyText(API_BASE+"?key="+key+"&password="+pwd,"API 地址已复制")},
 loadLink:async(el)=>{
@@ -3815,11 +3875,23 @@ loadLink:async(el)=>{
   const log=t=>{runtime.importReport+=esc(t)+"<br>";setImportLog(runtime.importReport)};
   const old=el.textContent;el.textContent="载入中…";el.disabled=true;
   try{
-    const r=await fetchLogFromLink(u,log);
-    addItems(r.items,S.importMode,r.name);
-    if(S.name==="未命名工程"){S.name=r.name;$("#projName").value=r.name}
-    log("完成：共导入 "+r.items.length+" 条（"+(IMPORT_FORMATS.find(f=>f[0]===S.importFormat)||[])[1]+"）");
-    toast("导入成功："+r.items.length+" 条","ok");
+    const sid=sybilId(u);
+    if(sid){
+      log("正在取回 "+sid+" …");
+      const res=await fetch(SYBIL_API+encodeURIComponent(sid),{cache:"no-store"});
+      if(!res.ok)throw new Error("HTTP "+res.status);
+      const snap=await res.json();
+      if(snap.error)throw new Error("外链不存在或已失效");
+      const n=importSybilDocs(snap);
+      log("完成：拆成 "+n+" 篇加入拼接池");
+      toast("已拆成 "+n+" 篇加入拼接池","ok");
+    }else{
+      const r=await fetchLogFromLink(u,log);
+      addItems(r.items,S.importMode,r.name);
+      if(S.name==="未命名工程"){S.name=r.name;$("#projName").value=r.name}
+      log("完成：共导入 "+r.items.length+" 条（"+(IMPORT_FORMATS.find(f=>f[0]===S.importFormat)||[])[1]+"）");
+      toast("导入成功："+r.items.length+" 条","ok");
+    }
   }catch(e){log("失败："+e.message);toast("导入失败："+e.message,"err")}
   finally{el.textContent=old;el.disabled=false}
 },
@@ -3833,6 +3905,11 @@ parsePaste:()=>{
       inflateBase64(j.data).then(s=>parseByFormat(s,"sealdice"))
         .then(list=>{addItems(list,S.importMode,j.name||"接口导入");toast("已从 API 响应导入 "+list.length+" 条","ok")})
         .catch(e=>toast("API 响应解析失败："+e.message,"err"));
+      return;
+    }
+    if(j&&typeof j==="object"&&Array.isArray(j.items)&&Array.isArray(j.groups)){
+      try{const n=importSybilDocs(j);toast("已从外链数据拆成 "+n+" 篇加入拼接池","ok")}
+      catch(ex){toast("外链数据解析失败："+ex.message,"err")}
       return;
     }
   }catch(e){}
