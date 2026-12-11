@@ -263,8 +263,8 @@ input[type=file]{display:none}
 .float-tools{position:fixed;right:18px;bottom:76px;z-index:60;display:flex;flex-direction:column;align-items:flex-end;gap:7px}
 .float-tools button{border:1px solid var(--line);background:var(--panel);color:var(--ink2);border-radius:20px;padding:7px 13px;font-size:12px;font-weight:600;box-shadow:var(--shadow);cursor:pointer}
 .float-tools button:hover{border-color:var(--brand);color:var(--brand-ink);background:var(--brand-soft)}
-.float-tools .ft-main{background:var(--brand);color:#fff;border-color:var(--brand)}
-.float-tools .ft-main:hover{background:var(--brand-ink);color:#fff}
+.float-tools .ft-main{background:var(--brand);color:#fff;border-color:var(--brand);opacity:.72;padding:5px 10px;font-size:11.5px;border-radius:18px}
+.float-tools .ft-main:hover{background:var(--brand-ink);color:#fff;opacity:1}
 /* 分页挑选：工具条 / 行内按钮 / 选中态。挑选直接在右侧主预览区完成 */
 .vol-pickbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:var(--panel);
   border:1px solid var(--brand);border-left:4px solid var(--brand);border-radius:8px;
@@ -855,20 +855,23 @@ function saveState(){
     payload.docs=(S.docs||[]).map(d=>({id:d.id,name:d.name,created:d.created,mtime:d.mtime,ids:(d.items||[]).map(x=>x.id)}));
     // 撤回栈只保留在当前会话，不写入 localStorage；可重建的报告也不落盘
     payload.undo=[]; payload.redo=[]; payload.lastReport="";
-    let json=JSON.stringify(payload);
-    // 限额保护：接近配额时按 FIFO 淘汰最旧的撤回记录（内存），主 log 一条不删
-    if(json.length>3600000){
-      while(S.undo.length>4)S.undo.shift();
-      S.typoHits=null;
-      json=JSON.stringify(Object.assign(payload,{typoHits:null}));
+    const json=JSON.stringify(payload);
+    // 撤回栈与错别字结果本来就不落盘，主 log 一条不删，没有可安全削减的字段；
+    // 超过安全线只能明确警示，不静默丢弃当前会话改动（上一次成功保存的工程保持不动）。
+    if(json.length>4200000){
+      const st=$("#saveStatus"),dot=$("#saveDot");
+      if(st)st.textContent="本地缓存已满 · 当前改动未保存，请导出工程备份";
+      if(dot)dot.style.background="var(--red)";
+      return;
     }
-    // 超过安全线：静默跳过本次写入，保住上一次成功保存的完整工程，不弹警告
-    if(json.length>4200000){$("#saveStatus").textContent="本地缓存已达上限 · 当前会话内容完整";return}
     localStorage.setItem(LS_KEY,json);
     $("#saveStatus").textContent="已自动保存 "+new Date().toLocaleTimeString("zh-CN",{hour12:false});
     $("#saveDot").style.background="var(--green)";
   }catch(e){
-    // 配额满：静默保留上一次成功保存的工程，不弹警告
+    // 写入失败（配额满 / 隐私模式）：明确告知，避免误以为已保存
+    const st=$("#saveStatus"),dot=$("#saveDot");
+    if(st)st.textContent="本地缓存写入失败 · 当前改动未保存，请导出工程备份";
+    if(dot)dot.style.background="var(--red)";
   }
 }
 const saveSoon = debounce(saveState,700);
@@ -1930,7 +1933,7 @@ function refresh(panel){commitMergeEdits();syncSegRules();renderTabbar();renderT
 function setTab(t){
   S.tab=t;
   const want=(t==="delete")?"delete":(S.mode==="delete"?"browse":S.mode);
-  if(want!==S.mode){S.mode=want;renderToolbar()}
+  if(want!==S.mode){S.mode=want;renderToolbar();renderLog()}   /* 模式变了要重绘行内勾选框/编辑态，否则显示与状态不同步 */
   renderNav();renderPanel();saveSoon();
 }
 function gotoItem(id){
@@ -2836,6 +2839,45 @@ function typoFixedHtml(html,hits){
   return box.innerHTML;
 }
 
+/* 查找替换用的「替换文本展开」：按 String.replace 的字符串语义处理
+   $$ / $& / $` / $' / $1..$99 / $<name>，避免把用户写的 $& 当成字面量。
+   参数 args 与 RegExp.exec 的结果同构：[match, ...捕获组, index, input, groups?]。 */
+function expandReplacement(match,args,repl){
+  let a=args.slice();
+  const groups=(a.length&&a[a.length-1]&&typeof a[a.length-1]==="object")?a.pop():null;
+  const str=String(a.pop()||""),off=+a.pop()||0;
+  const caps=a.slice(1);
+  return String(repl).replace(/\$(\$|[&`']|\d{1,2}|<[^>]+>)/g,(tok,k)=>{
+    if(k==="$")return "$";
+    if(k==="&")return match;
+    if(k==="`")return str.slice(0,off);
+    if(k==="'")return str.slice(off+match.length);
+    if(k.charAt(0)==="<"){const n=k.slice(1,-1);return groups&&groups[n]!==undefined?groups[n]:""}
+    let n=+k;
+    if(n>caps.length){
+      /* $10 但没有 10 个捕获组 → 按规范退化为 $1 + "0" */
+      if(k.length===2){const n1=+k.charAt(0);if(n1>0&&n1<=caps.length)return (caps[n1-1]==null?"":String(caps[n1-1]))+k.charAt(1)}
+      return tok;
+    }
+    if(n===0)return tok;
+    return caps[n-1]==null?"":String(caps[n-1]);
+  });
+}
+/* 在「去掉图片码的纯文本」上跑查找正则，产出与 typoFixedMessage/typoFixedHtml
+   同格式的 hits；替换只作用于文字，未命中的图片码、手动替换的本地图、
+   划词格式标签全部保留，不再用 plainText 回写把码删光。 */
+function findReplaceHits(text,re,repl){
+  const hits=[];let m;
+  re.lastIndex=0;
+  while((m=re.exec(text))){
+    if(!m[0].length){re.lastIndex++;continue}   /* 零宽匹配：跳过，防死循环 */
+    const args=[m[0]].concat(m.slice(1),[m.index,m.input]);
+    if(m.groups)args.push(m.groups);
+    hits.push({start:m.index,end:m.index+m[0].length,entry:{right:expandReplacement(m[0],args,repl)}});
+  }
+  return hits;
+}
+
 /* ===================== 查找替换 ===================== */
 function readFindForm(){
   const g=id=>{const e=$(id);return e?e.value:""};
@@ -3487,7 +3529,7 @@ function docxImagesOf(it){
     $$("img",box).forEach(img=>{
       const src=img.getAttribute("src")||"";
       if(!src)return;
-      if(S.dropUnreplacedImg&&!/^data:image//i.test(src))return;   /* 只留手动替换的本地图 */
+      if(S.dropUnreplacedImg&&!String(src).toLowerCase().startsWith("data:image/"))return;   /* 只留手动替换的本地图 */
       if(!imgHiddenNow(img.getAttribute("data-raw")||"",it))out.push(src);
     });
   }
@@ -3817,7 +3859,7 @@ function normalizeState(){
   S.activePreset=S.activePreset||null;
   S.chapLeader=(S.chapLeader==="dot"||S.chapLeader==="hyphen")?S.chapLeader:"hyphen";
   S.chapters=Array.isArray(S.chapters)?S.chapters:[];
-  S.chapters=S.chapters.filter(c=>c&&c.id&&c.itemId).map(c=>({id:String(c.id),itemId:String(c.itemId),name:String(c.name||""),parent:String(c.parent||"")}));
+  S.chapters=S.chapters.filter(c=>c&&c.id&&c.itemId).map(c=>({id:String(c.id),itemId:String(c.itemId),name:String(c.name||""),parent:String(c.parent||""),seq:Number(c.seq)||0}));
   S.segments=Array.isArray(S.segments)?S.segments:[];
   S.segments.forEach(s=>{s.rules=Array.isArray(s.rules)?s.rules:[];s.follow=!!s.follow;s.baseline=Array.isArray(s.baseline)?s.baseline:[]});
   S.mergeOrder=Array.isArray(S.mergeOrder)?S.mergeOrder:[];
@@ -4134,7 +4176,12 @@ ruleToggle:(el)=>{const r=R()[+el.dataset.i];if(r){r.on=!r.on;refresh(true)}},
 ruleDel:(el)=>{R().splice(+el.dataset.i,1);refresh(true)},
 dispTg:(el)=>{const k=el.dataset.v;S[k]=!S[k];refresh(true);
   toast(({nameBrackets:"名字尖括号 <>",nameSpace:"名字后空格",textColorFollow:"正文跟随人物颜色",dropUnreplacedImg:"导出时只保留已替换的图片"}[k]||"显示设置")+(S[k]?"已开启":"已关闭"))},
-filterTg:(el)=>{const k=el.dataset.v;S.filters[k]=!S.filters[k];if(k==="imageHide"&&S.filters[k])S.dropUnreplacedImg=true;refresh(true)},
+filterTg:(el)=>{
+  const k=el.dataset.v;S.filters[k]=!S.filters[k];
+  /* 对称联动：开图片过滤顺带开「导出只留已替换图」，关时一并关掉，
+     否则关了过滤仍在丢图，还会连带打开 DOCX 导出开关。 */
+  if(k==="imageHide")S.dropUnreplacedImg=!!S.filters[k];
+  refresh(true)},
 
 qcTogether:(el)=>{
   S.colorTogether=!(S.colorTogether!==false);
@@ -4347,7 +4394,14 @@ findReplace:()=>{const f=readFindForm();if(!f.q){toast("请输入查找词","err
   const re=makeFindRe(f);if(!re){toast("正则表达式无效","err");return}
   const ids=new Set(matchedItems(f));if(!ids.size){toast("没有匹配内容");return}
   pushUndo("查找替换：" + f.q);
-  V().forEach(it=>{if(ids.has(it.id)){re.lastIndex=0;it.message=plainText(it).replace(re,f.repl);it.html=""}});
+  /* 只替换正文文字：图片码 / 手动替换的本地图 / 划词格式全部保留 */
+  V().forEach(it=>{
+    if(!ids.has(it.id))return;
+    const hits=findReplaceHits(plainTextMap(it).text,re,f.repl);
+    if(!hits.length)return;
+    it.message=typoFixedMessage(it,hits);
+    if(it.html)it.html=typoFixedHtml(it.html,hits);
+  });
   S.typoHits=null;refresh(true);toast("已替换 "+ids.size+" 行","ok")},
 findDelLines:()=>{const f=readFindForm();if(!f.q){toast("请输入查找词","err");return}
   const ids=new Set(matchedItems(f));if(!ids.size){toast("没有匹配内容");return}
