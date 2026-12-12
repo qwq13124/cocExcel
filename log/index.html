@@ -56,7 +56,7 @@ button{cursor:pointer}
 .top-actions{display:flex;gap:6px}
 
 .body{flex:1;display:flex;min-height:0}
-.sidebar{width:400px;flex:0 0 400px;background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+.sidebar{width:340px;flex:0 0 340px;background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
 .nav{flex:0 0 auto;overflow:auto;padding:9px 10px 10px;border-bottom:1px solid var(--line)}
 .nav-group{margin-bottom:6px}
 .nav-group-t{font-size:10px;font-weight:700;color:var(--muted);letter-spacing:1.2px;padding:1px 6px 4px}
@@ -263,7 +263,7 @@ input[type=file]{display:none}
 .float-tools{position:fixed;right:18px;bottom:76px;z-index:60;display:flex;flex-direction:column;align-items:flex-end;gap:7px}
 .float-tools button{border:1px solid var(--line);background:var(--panel);color:var(--ink2);border-radius:20px;padding:7px 13px;font-size:12px;font-weight:600;box-shadow:var(--shadow);cursor:pointer}
 .float-tools button:hover{border-color:var(--brand);color:var(--brand-ink);background:var(--brand-soft)}
-.float-tools .ft-main{background:var(--brand);color:#fff;border-color:var(--brand);opacity:.72;padding:5px 10px;font-size:11.5px;border-radius:18px}
+.float-tools .ft-main{background:var(--brand);color:#fff;border-color:var(--brand);opacity:.72;padding:4px 8px;font-size:11px;border-radius:16px}
 .float-tools .ft-main:hover{background:var(--brand-ink);color:#fff;opacity:1}
 /* 分页挑选：工具条 / 行内按钮 / 选中态。挑选直接在右侧主预览区完成 */
 .vol-pickbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:var(--panel);
@@ -279,6 +279,19 @@ input[type=file]{display:none}
 .line.picked{background:var(--brand-soft);border-left-color:var(--brand)}
 .vrow .mini{font-size:10px;padding:1px 6px}
 /* 分页标签栏：仿浏览器 / 文档编辑器，当前页白底凸起 */
+.projbar{flex:0 0 auto;display:flex;align-items:center;gap:6px;padding:7px 14px;background:var(--panel);border-bottom:1px solid var(--line);overflow-x:auto;scrollbar-width:none}
+.projbar::-webkit-scrollbar{display:none}
+.projbar .pb-label{font-size:11px;color:var(--muted);margin-right:2px;white-space:nowrap}
+.projbar .pb{flex:0 0 auto;display:flex;align-items:center;gap:6px;padding:5px 9px;border:1px solid var(--line);border-radius:8px;background:var(--panel2);color:var(--ink2);font-size:11.5px;cursor:pointer;white-space:nowrap}
+.projbar .pb:hover{border-color:var(--brand);color:var(--brand-ink)}
+.projbar .pb.on{background:var(--brand-soft);border-color:var(--brand);color:var(--brand-ink);font-weight:700}
+.projbar .pb .pn{max-width:140px;overflow:hidden;text-overflow:ellipsis}
+.projbar .pb .cnt{font-size:10px;color:var(--muted)}
+.projbar .pb .x{color:var(--muted);font-weight:700;padding:0 2px}
+.projbar .pb .x:hover{color:var(--red)}
+.projbar .pb-add{flex:0 0 auto;border:1px dashed var(--line);background:transparent;border-radius:8px;padding:5px 10px;font-size:11.5px;color:var(--brand-ink)}
+.projbar .pb-add:hover{border-color:var(--brand);background:var(--brand-soft)}
+.projbar .pb-add[disabled]{opacity:.45;cursor:not-allowed}
 .tabbar{flex:0 0 auto;display:flex;align-items:stretch;gap:6px;padding:7px 14px 0;background:var(--panel2);border-bottom:1px solid var(--line)}
 .tabbar .tb-scroll{display:flex;align-items:flex-end;gap:4px;flex:1;min-width:0;overflow-x:auto;scrollbar-width:none}
 .tabbar .tb-scroll::-webkit-scrollbar{display:none}
@@ -419,6 +432,7 @@ table.prev td.after{color:var(--green)}
       <button class="btn sm ghost" data-act="toggleTheme">夜间</button>
     </div>
   </header>
+  <div class="projbar" id="projbar"></div>
   <div class="body">
     <aside class="sidebar">
       <nav class="nav" id="nav"></nav>
@@ -443,7 +457,11 @@ table.prev td.after{color:var(--green)}
 <script>
 "use strict";
 /* ===================== 常量 ===================== */
-const LS_KEY = "trpg_log_studio_v1";
+const LS_KEY = "trpg_log_studio_v1";   /* 旧版单工程 key：只用于首次迁移，迁移后保留不删 */
+const WS_KEY = "trpg_log_studio_workspace_v1";   /* 工作台索引：只存 id / 名字 / 时间，不存内容 */
+const PJ_KEY = id => "trpg_log_studio_project_v1_"+id;   /* 每个工程独立 key，互不拖累配额 */
+const MAX_PROJECTS = 8;
+let WS = {activeId:null,projects:[]};   /* 工作台：S 始终引用当前工程 state，几百处 S.xxx 不用改 */
 const API_BASE = "https://dice-api.weizaima.com/dice/api/load_data";
 const SYBIL_HOME = "https://merge.sybildice.top/";
 const SYBIL_API = "https://merge.sybildice.top/api/load/";
@@ -849,26 +867,71 @@ function unwrapTypoHtml(html){
   $$(".typo-hit",d).forEach(sp=>{const t=document.createTextNode(sp.textContent||"");sp.replaceWith(t)});
   return d.innerHTML;
 }
+/* ===== 工作台：多工程 =====
+   索引 key 只存元数据，每个工程一条独立 key。S 保持全局单例，
+   且始终 === 当前工程的 state 对象，所以 V()/R()/snap()/refresh() 等全部不用改。 */
+function projectById(id){return (WS.projects||[]).find(p=>p.id===id)||null}
+function projectState(id){const p=projectById(id);return p?p.state:null}
+/* 待插入批次的「源工程」：可能是别的工程，取素材页时要用它的 volumes */
+function pendingSource(){
+  const fp=S.pending&&S.pending.fromProject;
+  return fp?(projectState(fp)||S):S;
+}
+function saveWorkspace(){
+  try{localStorage.setItem(WS_KEY,JSON.stringify({activeId:WS.activeId,
+    projects:WS.projects.map(p=>({id:p.id,name:(p.state&&p.state.name)||p.name||"未命名工程",mtime:p.mtime||0}))}))}catch(e){}
+}
+function resetRuntime(){
+  S.undo=[];S.redo=[];S.typoHits=null;
+  runtime.typoRegex=null;runtime.typoLookup=new Map();runtime.lastFocus=null;runtime.replaceTarget=null;
+  runtime.lastRange=null;runtime.dragId=null;runtime.dragOverId=null;runtime.chapterArmed=false;
+  runtime.chapterSplit=null;runtime.activeChapter=null;runtime.panelKeep=null;runtime.volAnchor=null;
+  runtime.importReport="";
+}
+function syncProjectUI(){
+  document.documentElement.dataset.theme=S.theme||"light";
+  document.documentElement.style.setProperty("--img-w",(S.imgMaxW||"420")+"px");
+  const pn=$("#projName");if(pn)pn.value=S.name;
+}
+/* 切到某个工程：先把当前落盘，再把「待插入批次」带过去（跨工程取素材页用） */
+function activateProject(id,carry){
+  const p=projectById(id);if(!p)return;
+  const old=WS.activeId;
+  if(carry&&!carry.fromProject)carry.fromProject=old;
+  WS.activeId=id;S=p.state;
+  if(carry)S.pending=carry;
+  normalizeState();resetRuntime();syncProjectUI();saveWorkspace();
+  renderAll(true);saveState();
+}
+function switchProject(id){
+  if(id===WS.activeId)return;
+  const p=projectById(id);if(!p)return;
+  commitAllEdits();
+  const carry=S.pending?clone(S.pending):null;
+  saveState();                       /* 切走前先落盘 */
+  activateProject(id,carry);
+  toast("已切到工程「"+S.name+"」"+(carry?" · 待插入 "+pendingItems().length+" 条已带过来":""),"ok");
+}
 function saveState(){
   try{
+    const p=projectById(WS.activeId);if(!p)return;
     const payload = clone(S); payload.typoHits=null;
     payload.docs=(S.docs||[]).map(d=>({id:d.id,name:d.name,created:d.created,mtime:d.mtime,ids:(d.items||[]).map(x=>x.id)}));
-    // 撤回栈只保留在当前会话，不写入 localStorage；可重建的报告也不落盘
+    // 撤回栈只保留在当前会话，不写入本地；可重建的报告也不落盘
     payload.undo=[]; payload.redo=[]; payload.lastReport="";
     const json=JSON.stringify(payload);
-    // 撤回栈与错别字结果本来就不落盘，主 log 一条不删，没有可安全削减的字段；
-    // 超过安全线只能明确警示，不静默丢弃当前会话改动（上一次成功保存的工程保持不动）。
+    // 超过安全线只能明确警示，不静默丢弃当前会话改动
     if(json.length>4200000){
       const st=$("#saveStatus"),dot=$("#saveDot");
       if(st)st.textContent="本地缓存已满 · 当前改动未保存，请导出工程备份";
       if(dot)dot.style.background="var(--red)";
       return;
     }
-    localStorage.setItem(LS_KEY,json);
+    localStorage.setItem(PJ_KEY(p.id),json);
+    p.name=S.name;p.mtime=Date.now();saveWorkspace();
     $("#saveStatus").textContent="已自动保存 "+new Date().toLocaleTimeString("zh-CN",{hour12:false});
     $("#saveDot").style.background="var(--green)";
   }catch(e){
-    // 写入失败（配额满 / 隐私模式）：明确告知，避免误以为已保存
     const st=$("#saveStatus"),dot=$("#saveDot");
     if(st)st.textContent="本地缓存写入失败 · 当前改动未保存，请导出工程备份";
     if(dot)dot.style.background="var(--red)";
@@ -876,9 +939,37 @@ function saveState(){
 }
 const saveSoon = debounce(saveState,700);
 function loadState(){
-  try{const raw=localStorage.getItem(LS_KEY);if(!raw)return false;const d=JSON.parse(raw);
-    S=Object.assign(defaultState(),d);S.typoHits=null;S.selected=S.selected||[];S.markDel=S.markDel||[];
-    return true;}catch(e){return false}
+  /* 1) 已有工作台索引：逐条读回各工程独立 key */
+  try{
+    const idx=JSON.parse(localStorage.getItem(WS_KEY)||"null");
+    if(idx&&Array.isArray(idx.projects)&&idx.projects.length){
+      WS.projects=idx.projects.slice(0,MAX_PROJECTS).map(m=>({id:m.id,name:m.name||"未命名工程",mtime:m.mtime||0,state:null}));
+      WS.activeId=WS.projects.some(p=>p.id===idx.activeId)?idx.activeId:WS.projects[0].id;
+      WS.projects.forEach(p=>{
+        try{const raw=localStorage.getItem(PJ_KEY(p.id));p.state=raw?JSON.parse(raw):defaultState()}
+        catch(e){p.state=defaultState()}
+      });
+      S=projectState(WS.activeId)||defaultState();
+      return true;
+    }
+  }catch(e){}
+  /* 2) 旧版单工程 key：自动迁移成第一个工程，旧 key 保留不删（可回滚） */
+  try{
+    const raw=localStorage.getItem(LS_KEY);
+    if(raw){
+      const st=Object.assign(defaultState(),JSON.parse(raw));
+      const id=uid();
+      WS={activeId:id,projects:[{id,name:st.name||"未命名工程",mtime:Date.now(),state:st}]};
+      S=st;
+      localStorage.setItem(PJ_KEY(id),JSON.stringify(st));saveWorkspace();
+      return true;
+    }
+  }catch(e){}
+  /* 3) 全新：建一个空工程 */
+  const id=uid(),st=defaultState();
+  WS={activeId:id,projects:[{id,name:st.name,mtime:Date.now(),state:st}]};
+  S=st;saveWorkspace();
+  return false;
 }
 function snap(){
   return {vol:S.viewVol,items:clone(V()),persons:clone(S.persons),rules:clone(R()),categories:clone(S.categories),segments:clone(S.segments||[]),
@@ -1350,8 +1441,14 @@ function parseByFormat(text,fmt,noFallback){
         const rest=m[3],d=new Date(String(m[1]).replace(/[\/-]/g,"/")+" "+m[2]);
         const ts=isNaN(d.getTime())?0:Math.floor(d.getTime()/1000);
         let n="",u="",inline="";
-        const bm=/^(.+?)\s*(?:\(([^)]+)\)|<([^>]+)>)\s*(.*)$/.exec(rest);
-        if(bm){n=bm[1].trim();u=bm[2]||bm[3]||"";inline=bm[4]||""}
+        /* 账号字段只认 (5-12位QQ号) / <含@的邮箱>。染色器骰子行
+           「Z En: <北渡濑朔夜>的"灵感"检定结果为…」里的 <被检定者> 是正文开头；
+           旧版任意 <...> 都当 uid 吃掉，导致名字多出冒号、正文丢主语、名字旁凭空多出（人名）。 */
+        const bm=/^(.+?)\s*(?:\(([0-9]{5,12})\)|<([^>\n]*@[^>\n]*)>)\s*(.*)$/.exec(rest);
+        /* 「名字: 正文」优先拆；冒号后必须有空白，避免把 12:30 这类时间误当分隔符 */
+        const colon=/^([^\s:：][^:：\n]{0,23}?)\s*[:：]\s+(.*)$/.exec(rest);
+        if(bm&&!/[:：]\s*$/.test(bm[1])){n=bm[1].trim();u=bm[2]||bm[3]||"";inline=bm[4]||""}
+        else if(colon){n=colon[1].trim();inline=colon[2]}
         else{
           const sp=/^(\S+)\s+(.+)$/.exec(rest);
           if(sp&&sp[1].length<=12&&!/[，。！？、：；""''（）]/.test(sp[1])){n=sp[1];inline=sp[2]}
@@ -1928,8 +2025,8 @@ function bindImgErrors(){
     },{once:true});
   });
 }
-function renderAll(panel){renderTabbar();renderNav();renderToolbar();renderLog();if(panel!==false)renderPanel();updateUndoButtons();saveSoon()}
-function refresh(panel){commitMergeEdits();syncSegRules();renderTabbar();renderToolbar();renderLog();if(panel)renderPanel();updateUndoButtons();saveSoon()}
+function renderAll(panel){renderProjbar();renderTabbar();renderNav();renderToolbar();renderLog();if(panel!==false)renderPanel();updateUndoButtons();saveSoon()}
+function refresh(panel){commitMergeEdits();syncSegRules();renderProjbar();renderTabbar();renderToolbar();renderLog();if(panel)renderPanel();updateUndoButtons();saveSoon()}
 function setTab(t){
   S.tab=t;
   const want=(t==="delete")?"delete":(S.mode==="delete"?"browse":S.mode);
@@ -1951,15 +2048,18 @@ function gotoItem(id){
 function volCurrent(){return currentVol()}
 function pendingItems(){
   if(!S.pending)return [];
-  const v=S.volumes.find(x=>x.id===S.pending.volId);
+  const src=pendingSource();   /* 可能是别的工程的素材页 */
+  const v=(src.volumes||[]).find(x=>x.id===S.pending.volId);
   if(!v)return [];
   const ids=new Set(S.pending.ids);
-  return v.items.filter(it=>ids.has(it.id)).map(it=>clone(it));
+  return (v.items||[]).filter(it=>ids.has(it.id)).map(it=>clone(it));
 }
 function pendingBarHtml(){
   if(!S.pending)return "";
   const n=pendingItems().length;
-  return '<div class="pending-bar"><b>待插入 '+n+' 条</b><span>来自「'+esc(S.pending.name)+'」· 复制（原页保留）</span>'+
+  const fp=S.pending.fromProject,cross=fp&&fp!==WS.activeId;
+  const from=cross?('工程「'+esc((projectById(fp)||{}).name||"")+'」的'):'本工程的';
+  return '<div class="pending-bar"><b>待插入 '+n+' 条</b><span>来自'+from+'素材页「'+esc(S.pending.name)+'」· 复制（原页保留）</span>'+
     '<button class="btn sm" data-act="insertFirst">插到最前</button>'+
     '<button class="btn sm" data-act="insertLast">插到最后</button>'+
     '<span class="sp"></span><span>'+(S.viewVol==="main"?'点右边任意行末尾的「↓ 插入」放到它下方':'当前在看分页；点「插到最前 / 最后」会自动切回主页放置')+'</span>'+
@@ -1970,7 +2070,8 @@ function doInsertAt(pos){
   if(!seg.length){S.pending=null;refresh(true);toast("待插入片段已失效（分页可能已删除）","err");return}
   S.viewVol="main";S.page=1;                 /* 插入永远进主页；自动切回主页好让用户看到结果 */
   pushUndo("插入 "+seg.length+" 条到主页");
-  const sid=uid(),nm=(S.pending&&S.pending.name)||"分页";
+  const sid=uid(),sp=S.pending||{},fp=sp.fromProject&&sp.fromProject!==WS.activeId?(projectById(sp.fromProject)||{}).name:"";
+  const nm=(fp?fp+" / ":"")+(sp.name||"分页");
   seg.forEach(it=>{it.id=uid();it.seg=sid});
   (S.segments=S.segments||[]).push({id:sid,name:nm,rules:[],follow:false,baseline:[],created:Date.now()});
   S.items.splice(Math.max(0,Math.min(pos,S.items.length)),0,...seg);
@@ -2043,6 +2144,20 @@ function switchVol(id){
   S.viewVol=id;S.activeVol=id;S.page=1;S.selected=[];S.markDel=[];S.typoHits=null;runtime.volAnchor=null;S.mode="browse";
   refresh(true);
   saveState();   /* 切页立刻落盘：刷新后仍停在这一页，不用再点「查看」 */
+}
+function renderProjbar(){
+  const el=$("#projbar");if(!el)return;
+  const list=WS.projects||[];
+  el.innerHTML='<span class="pb-label">工程</span>'+
+    list.map(p=>{
+      const st=p.state||{},nm=st.name||p.name||"未命名工程",n=(st.items||[]).length;
+      return '<div class="pb '+(p.id===WS.activeId?"on":"")+'" data-act="projSwitch" data-id="'+esc(p.id)+'" title="切换到工程「'+esc(nm)+'」">'+
+        '<span class="pn">'+esc(nm)+'</span><span class="cnt">'+n+' 条</span>'+
+        (list.length>1?'<span class="x" data-act="projDel" data-id="'+esc(p.id)+'" title="删除这个工程">×</span>':'')+
+        '</div>';
+    }).join("")+
+    '<button class="pb-add" data-act="projNew" title="新建工程（最多 '+MAX_PROJECTS+' 个）"'+(list.length>=MAX_PROJECTS?" disabled":"")+'>＋ 新建工程</button>'+
+    (list.length>=MAX_PROJECTS?'<span class="pb-label">已达 '+MAX_PROJECTS+' 个上限</span>':'');
 }
 function renderTabbar(){
   const el=$("#tabbar");if(!el)return;
@@ -2641,12 +2756,15 @@ insert:()=>'<h3>插入其他内容</h3><p class="sub">log 里缺的内容可以�
   '<button class="btn primary block" data-act="insertItem">插入</button></div>',
 
 export:()=>'<h3>保存 / 导出</h3><p class="sub">改动自动存到浏览器本地。导出的永远是「主页」。</p>'+
-  '<div class="sec"><div class="sec-t">工程</div>'+
-  '<div class="card"><div class="hint">当前 '+S.items.length+' 条 · '+S.rules.length+' 条排版规则 · '+S.categories.length+' 个分类 · 撤回栈 '+S.undo.length+' 步 · 可反撤回 '+S.redo.length+' 步</div></div>'+
+  '<div class="hint" style="margin:0 0 10px;padding:8px 10px;border-left:3px solid var(--red);background:var(--red-soft);font-weight:700;font-style:italic">分页仅作为素材，不会导出！</div>'+
+  '<div class="sec"><div class="sec-t">工程（'+WS.projects.length+' / '+MAX_PROJECTS+'）</div>'+
+  '<div class="card"><div class="hint">当前「'+esc(S.name)+'」'+S.items.length+' 条 · '+S.rules.length+' 条排版规则 · '+S.categories.length+' 个分类 · 撤回栈 '+S.undo.length+' 步 · 可反撤回 '+S.redo.length+' 步</div></div>'+
   '<div class="grid2"><button class="btn" data-act="saveNow">立即保存</button>'+
-  '<button class="btn primary" data-act="exportProject">导出工程 JSON</button>'+
-  '<button class="btn" data-act="importProject">载入工程 JSON</button>'+
-  '<button class="btn danger" data-act="resetAll">清空重置</button></div>'+
+  '<button class="btn primary" data-act="exportProject">导出本工程 JSON</button>'+
+  '<button class="btn" data-act="importProject">载入工程 JSON（新建工程）</button>'+
+  '<button class="btn" data-act="exportAllProjects">导出全部工程 zip</button>'+
+  '<button class="btn danger" data-act="resetCurrent">重置当前工程</button>'+
+  '<button class="btn danger" data-act="resetAll">删除所有工程</button></div>'+
   '<input type="file" id="projFile" accept=".json"></div>'+
   '<div class="sec"><div class="sec-t">导出格式（应用当前过滤 / 排版 / 删除）</div>'+
   '<div class="sw"><label>导出时只保留已替换的图片<small>只输出手动替换过的图片；其余图片码不输出，文字与整行保留。</small></label><div class="tg '+(S.dropUnreplacedImg?"on":"")+'" data-act="dispTg" data-v="dropUnreplacedImg"></div></div>'+
@@ -3826,18 +3944,37 @@ function copyRich(){
 }
 
 /* ===================== 工程 ===================== */
+function projectPayload(st){
+  const payload=clone(st);payload.typoHits=null;
+  payload.docs=(st.docs||[]).map(d=>({id:d.id,name:d.name,created:d.created,mtime:d.mtime,ids:(d.items||[]).map(x=>x.id)}));
+  payload.undo=[];payload.redo=[];payload.lastReport="";
+  return payload;
+}
 function exportProject(){
-  const payload=clone(S);payload.typoHits=null;
-  payload.docs=(S.docs||[]).map(d=>({id:d.id,name:d.name,created:d.created,mtime:d.mtime,ids:(d.items||[]).map(x=>x.id)}));
-  download((S.name||"工程").replace(/[\\/:*?"<>|]/g,"_")+".工程.json",JSON.stringify(payload),"application/json;charset=utf-8");
+  download((S.name||"工程").replace(/[\\/:*?"<>|]/g,"_")+".工程.json",JSON.stringify(projectPayload(S)),"application/json;charset=utf-8");
   toast("工程已导出","ok");
+}
+function exportAllProjects(){
+  const enc=new TextEncoder();
+  const files=WS.projects.map(p=>{
+    const st=p.state||defaultState();
+    return {name:(st.name||p.name||"工程").replace(/[\\/:*?"<>|]/g,"_")+".工程.json",
+      data:enc.encode(JSON.stringify(projectPayload(st)))};
+  });
+  download("全部工程.zip",new Blob([zipStore(files)],{type:"application/zip"}),"application/zip");
+  toast("已导出 "+files.length+" 个工程","ok");
 }
 function importProjectFile(file){
   const rd=new FileReader();
   rd.onload=()=>{try{const d=JSON.parse(rd.result);
     if(!d||!Array.isArray(d.items))throw new Error("不是有效的工程文件");
-    S=Object.assign(defaultState(),d);S.typoHits=null;S.selected=S.selected||[];S.markDel=S.markDel||[];
-    normalizeState();refresh(true);toast("工程已载入：共 "+V().length+" 条","ok");
+    if(WS.projects.length>=MAX_PROJECTS)throw new Error("工程已达 "+MAX_PROJECTS+" 个上限，先删一个再载入");
+    const id=uid(),st=Object.assign(defaultState(),d);
+    st.typoHits=null;st.selected=st.selected||[];st.markDel=st.markDel||[];
+    if(!st.name||st.name==="未命名工程")st.name="工程 "+(WS.projects.length+1);
+    WS.projects.push({id,name:st.name,mtime:Date.now(),state:st});
+    activateProject(id,null);
+    toast("已载入为新工程「"+S.name+"」：共 "+V().length+" 条","ok");
   }catch(e){toast("载入失败："+e.message,"err")}};
   rd.readAsText(file);
 }
@@ -3875,7 +4012,7 @@ function normalizeState(){
   S.volStart=S.volStart||null;   /* 当前段起点：跟着工程一起存，刷新不丢 */
   S.volStartBase=Array.isArray(S.volStartBase)?S.volStartBase:null;   /* 设起点前的已选快照，用于多段累加 */
   S.pending=S.pending||null;
-  if(S.pending&&!S.volumes.some(v=>v.id===S.pending.volId))S.pending=null;   /* 素材页被删后作废 */
+  if(S.pending&&!(pendingSource().volumes||[]).some(v=>v.id===S.pending.volId))S.pending=null;   /* 源素材页被删后作废（允许来自别的工程） */
 
   S.typo=Object.assign(D.typo,S.typo||{});
   S.filters=Object.assign(D.filters,S.filters||{});
@@ -3926,6 +4063,25 @@ function openRowMenu(id){
 
 /* ===================== 行为分发 ===================== */
 const ACT = {
+projSwitch:(el)=>switchProject(el.dataset.id),
+projNew:()=>{
+  if(WS.projects.length>=MAX_PROJECTS){toast("最多 "+MAX_PROJECTS+" 个工程","err");return}
+  commitAllEdits();saveState();
+  const id=uid(),st=defaultState();st.name="工程 "+(WS.projects.length+1);
+  WS.projects.push({id,name:st.name,mtime:Date.now(),state:st});
+  activateProject(id,null);
+  toast("已新建工程「"+st.name+"」","ok");
+},
+projDel:(el)=>{
+  const id=el.dataset.id,p=projectById(id);if(!p)return;
+  const nm=(p.state&&p.state.name)||p.name||"未命名工程";
+  if(!confirm("确定删除工程「"+nm+"」？建议先导出工程 JSON 备份。"))return;
+  WS.projects=WS.projects.filter(x=>x.id!==id);
+  try{localStorage.removeItem(PJ_KEY(id))}catch(e){}
+  if(WS.activeId===id&&WS.projects.length)activateProject(WS.projects[0].id,null);
+  else{saveWorkspace();renderProjbar()}
+  toast("已删除工程「"+nm+"」","ok");
+},
 openSybil:()=>modal("秘密团log拼接",
   '<p class="sub">不喜欢现在的拼接模式？秘密团log拼接，链接指路：</p>'+
   '<div class="hint mono" style="background:var(--panel2);border:1px solid var(--line);border-radius:7px;padding:10px;word-break:break-all">'+
@@ -4315,7 +4471,7 @@ volDel:(el)=>{
   S.volumes=S.volumes.filter(x=>x.id!==id);
   if(S.viewVol===id){S.viewVol="main";S.page=1}
   S.activeVol=S.viewVol;
-  if(S.pending&&S.pending.volId===id)S.pending=null;
+  if(S.pending&&S.pending.volId===id&&(!S.pending.fromProject||S.pending.fromProject===WS.activeId))S.pending=null;
   if(S.volStart&&(v.items||[]).some(x=>x.id===S.volStart)){S.volStart=null;S.volStartBase=null}
   runtime.volAnchor=null;
   refresh(true);saveState();toast("已删除素材页「"+v.name+"」","ok")
@@ -4370,7 +4526,7 @@ volConfirm:()=>{
   const v=currentVol();
   if(!v||!curPickedIds().length){toast("还没选中任何行","err");return}
   const set=new Set(S.pickIds||[]),picked=(v.items||[]).filter(x=>set.has(x.id));
-  S.pending={volId:v.id,name:v.name,ids:picked.map(x=>x.id),armed:true};
+  S.pending={volId:v.id,name:v.name,ids:picked.map(x=>x.id),armed:true,fromProject:WS.activeId};
   const vids=new Set((v.items||[]).map(x=>x.id));
   S.pickIds=(S.pickIds||[]).filter(x=>!vids.has(x));   /* 只消费这一页的选择 */
   S.volStart=null;S.volStartBase=null;
@@ -4379,7 +4535,8 @@ volConfirm:()=>{
   refresh(true);saveState();
   modal("已备好 "+picked.length+" 条",
     '<p>请回到主页点击选择插入哪里。</p>'+
-    '<p class="hint">已自动切回主页。点任意一条消息后会再弹一次「插入到这条下方？」，确认后才插入，防误点；也可以直接用顶部的「插到最前 / 最后」或行末的「↓ 插入」。</p>',
+    '<p class="hint">已自动切回主页。点任意一条消息后会再弹一次「插入到这条下方？」，确认后才插入，防误点；也可以直接用顶部的「插到最前 / 最后」或行末的「↓ 插入」。</p>'+
+    '<div class="hint" style="margin:10px 0 0;padding:7px 9px;border-left:3px solid var(--brand);background:var(--brand-soft)"><b style="color:var(--brand-ink)">支持跨工程插入</b>：这批内容会跟着切到别的工程，在顶部工程条切过去后，直接在那个工程的主页点「↓ 插入」或「插到最前 / 最后」即可；原素材页保持不变（复制）。</div>',
     '<button class="btn primary" data-act="modalClose">知道了</button>');
 },
 insertHere:(el)=>{
@@ -4420,10 +4577,20 @@ insertItem:()=>{
   else if(INSERT_STYLES[sty])it.style=clone(INSERT_STYLES[sty]);
   insertAt(it,$("#insPos").value);refresh(true);toast("已插入","ok")},
 exportProject,
+exportAllProjects,
 exportFmt:(el)=>{exportFmt(el.dataset.v)},
 copyRich,
-resetAll:()=>{if(!confirm("确定清空全部数据？建议先导出工程 JSON 备份。"))return;
-  localStorage.removeItem(LS_KEY);S=defaultState();normalizeState();refresh(true);toast("已清空")},
+resetCurrent:()=>{if(!confirm("确定重置当前工程「"+S.name+"」？建议先导出工程 JSON 备份。"))return;
+  const p=projectById(WS.activeId);if(!p)return;
+  const st=defaultState();st.name=S.name;
+  p.state=st;S=st;normalizeState();resetRuntime();syncProjectUI();
+  renderAll(true);saveState();toast("已重置当前工程「"+S.name+"」","ok")},
+resetAll:()=>{if(!confirm("确定删除所有工程？建议先导出「全部工程 zip」备份。"))return;
+  WS.projects.forEach(p=>{try{localStorage.removeItem(PJ_KEY(p.id))}catch(e){}});
+  const id=uid(),st=defaultState();
+  WS={activeId:id,projects:[{id,name:st.name,mtime:Date.now(),state:st}]};
+  S=st;normalizeState();resetRuntime();syncProjectUI();saveWorkspace();
+  renderAll(true);saveState();toast("已删除所有工程，现为一个空工程","ok")},
 importProject:()=>$("#projFile").click(),
 modalClose:()=>closeModal(),
 modalMask:(el,e)=>{if(e.target===el)closeModal()},
@@ -4832,16 +4999,12 @@ $("#logBody").addEventListener("input",e=>{
   clearTimeout(runtime.editTimer);
   runtime.editTimer=setTimeout(()=>commitEditMsg(el),350);
 });
-$("#projName").addEventListener("change",e=>{S.name=e.target.value.trim()||"未命名工程";saveSoon()});
+$("#projName").addEventListener("change",e=>{S.name=e.target.value.trim()||"未命名工程";renderProjbar();saveSoon()});
 window.addEventListener("beforeunload",()=>{try{commitAllEdits();saveState()}catch(e){}});
 
 /* ===================== 初始化 ===================== */
 function init(){
-  const ok=loadState();normalizeState();
-  document.documentElement.dataset.theme=S.theme||"light";
-  document.documentElement.style.setProperty("--img-w",(S.imgMaxW||"420")+"px");
-  if(!S.name||S.name==="未命名工程"){/* 保留 */}
-  $("#projName").value=S.name;
+  const ok=loadState();normalizeState();syncProjectUI();
   renderFormatBar();
   renderAll(true);
   if(!ok)toast("欢迎使用：在左侧「导入」填入 log 链接或粘贴文本即可开始","ok");
