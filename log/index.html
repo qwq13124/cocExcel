@@ -176,6 +176,8 @@ input[type=file]{display:none}
 .line .rolebadge{font-size:9.5px;padding:1px 5px;border-radius:4px;background:var(--panel2);border:1px solid var(--line);color:var(--muted);white-space:nowrap}
 .line .catbadge{font-size:9.5px;padding:1px 5px;border-radius:4px;color:#fff;white-space:nowrap}
 .line.bubble{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:9px 13px;margin-bottom:7px}
+.line.in-box{margin-bottom:0}
+.line.box-arm{outline:2px dashed var(--brand);outline-offset:-2px}
 .line.divider{border-bottom:1px dashed var(--line);padding-bottom:11px;margin-bottom:9px}
 /* 剧本格式：名字独占一行、正文另起一行。之前只给 .nm 设 display:block，
    但 .line 是 flex、.meta 与 .msg 并排，名字根本不会换行 —— 必须整行改 block。 */
@@ -590,6 +592,7 @@ function defaultState(){
     dropUnreplacedImg:false,   /* 导出时只保留手动替换过的图片，其余图片码不输出 */
     volumes:[], pending:null, pickIds:[], viewVol:"main", volStart:null, volStartBase:null,   /* 分页：viewVol=唯一的「当前页」；volStart/volStartBase=当前段起点与段前基线；主页(最终稿)数据固定不走视图层 */
     segments:[],   /* 独立段：从分页插入主页的批次，各自一套排版规则 */
+    boxes:[], boxDraft:{color:"#e2a33c",radius:8,fill:true},   /* 外框：连续行共用一个边框 + 底色 */
     chapters:[],   /* 分章节：只记「起点行 id + 自定义名 + parent(父章 id，空=章)」，不往 items 里插实体行 */
     chapLeader:"hyphen",   /* 导出目录填充线：hyphen=----- / dot=······ */
     typoHits:null, lastReport:"",
@@ -887,7 +890,7 @@ function resetRuntime(){
   S.undo=[];S.redo=[];S.typoHits=null;
   runtime.typoRegex=null;runtime.typoLookup=new Map();runtime.lastFocus=null;runtime.replaceTarget=null;
   runtime.lastRange=null;runtime.dragId=null;runtime.dragOverId=null;runtime.chapterArmed=false;
-  runtime.chapterSplit=null;runtime.activeChapter=null;runtime.panelKeep=null;runtime.volAnchor=null;
+  runtime.chapterSplit=null;runtime.activeChapter=null;runtime.panelKeep=null;runtime.volAnchor=null;runtime.boxStart=null;
   runtime.importReport="";
 }
 function syncProjectUI(){
@@ -974,7 +977,7 @@ function loadState(){
   return false;
 }
 function snap(){
-  return {vol:S.viewVol,items:clone(V()),persons:clone(S.persons),rules:clone(R()),categories:clone(S.categories),segments:clone(S.segments||[]),
+  return {vol:S.viewVol,items:clone(V()),persons:clone(S.persons),rules:clone(R()),categories:clone(S.categories),segments:clone(S.segments||[]),boxes:clone(S.boxes||[]),
     appliedPresets:clone(S.appliedPresets),activePreset:S.activePreset,
     markDel:clone(S.markDel),selected:clone(S.selected),page:S.page,
     customPresets:clone(S.customPresets||[]),chapters:clone(S.chapters||[]),chapLeader:S.chapLeader,disp:pickDisp(),mergeOrder:clone(S.mergeOrder||[]),
@@ -983,7 +986,7 @@ function snap(){
     main:(S.viewVol&&S.viewVol!=="main")?clone(S.items):null};
 }
 function applySnap(u){
-  S.viewVol=u.vol||"main";S.activeVol=S.viewVol;setV(u.items);S.persons=u.persons;setR(u.rules||[]);S.categories=u.categories;S.segments=clone(u.segments||[]);
+  S.viewVol=u.vol||"main";S.activeVol=S.viewVol;setV(u.items);S.persons=u.persons;setR(u.rules||[]);S.categories=u.categories;S.segments=clone(u.segments||[]);S.boxes=clone(u.boxes||[]);
   S.appliedPresets=u.appliedPresets||[];S.activePreset=u.activePreset||null;
   S.markDel=u.markDel;S.selected=u.selected;S.page=u.page;S.typoHits=null;
   S.customPresets=clone(u.customPresets||[]);S.chapters=clone(u.chapters||[]);S.chapLeader=u.chapLeader||"hyphen";applyDisp(u.disp);S.mergeOrder=Array.isArray(u.mergeOrder)?clone(u.mergeOrder):[];
@@ -1918,18 +1921,72 @@ function renderFormatBar(){
     '<span class="fb-tip">用鼠标在正文里划选一段字 → 直接点上方按钮（可连续叠加）</span>';
 }
 function renderToolbar(){
-  const modes=[["browse","浏览"],["select","多选"],["delete","删除"],["edit","编辑"],["drag","拖拽排序"]];
+  const modes=[["browse","浏览"],["select","多选"],["delete","删除"],["edit","编辑"],["drag","拖拽排序"],["box","加外框"]];
   const {total}=pageItems();const pages=Math.max(1,Math.ceil(total/S.pageSize));
   if(S.page>pages)S.page=pages;
   $("#toolbar").innerHTML=
     '<div class="seg">'+modes.map(([v,l])=>'<button class="'+(S.mode===v?"on":"")+'" data-act="mode" data-v="'+v+'">'+l+'</button>').join("")+'</div>'+
-    '<span class="hint" style="white-space:nowrap">模式：'+({browse:"点选文字可局部排版",select:"点击行可批量选择",delete:"点击行标记待删除",edit:"可直接修改正文（Enter 换行）",drag:"按住行首手柄拖动，放到目标行上/下半区决定插到前面还是后面"}[S.mode])+'</span>'+
+    '<span class="hint" style="white-space:nowrap">模式：'+({browse:"点选文字可局部排版",select:"点击行可批量选择",delete:"点击行标记待删除",edit:"可直接修改正文（Enter 换行）",drag:"按住行首手柄拖动，放到目标行上/下半区决定插到前面还是后面",box:"点一行设起点、再点一行设终点"}[S.mode])+'</span>'+
     '<div class="sp"></div>'+
     '<select data-chg="pageSize">'+[100,200,300,500,1000].map(n=>'<option value="'+n+'" '+(S.pageSize===n?"selected":"")+'>每页 '+n+' 条</option>').join("")+'</select>'+
     '<input type="text" id="quickFind" placeholder="快速定位文字…" data-chg="quickFind">'+
     '<div class="pager"><button data-act="pageFirst">«</button><button data-act="pagePrev">‹</button>'+
     '<span>'+S.page+' / '+pages+'</span><button data-act="pageNext">›</button><button data-act="pageLast">»</button></div>';
   $("#projName").value=S.name;
+}
+/* ===== 外框：连续行共用一个边框 + 底色 ===== */
+function boxSettings(){return S.boxDraft||(S.boxDraft={color:"#e2a33c",radius:8,fill:true})}
+function boxFillHex(c){
+  const m=/^#?([0-9a-fA-F]{6})$/.exec(String(c||""));if(!m)return "#faf3e6";
+  const n=parseInt(m[1],16),r=n>>16,g=(n>>8)&255,b=n&255;
+  const h=x=>Math.round(x*.2+255*.8).toString(16).padStart(2,"0");
+  return "#"+h(r)+h(g)+h(b);
+}
+function boxInfoFor(list,vol){
+  const vv=vol===undefined?S.viewVol:vol,m=new Map(),ids=(list||[]).map(x=>x.id);
+  (S.boxes||[]).forEach(b=>{
+    if(b.vol!==vv)return;
+    let a=ids.indexOf(b.startId),z=ids.indexOf(b.endId);
+    if(a<0||z<0)return;
+    if(a>z)[a,z]=[z,a];
+    for(let i=a;i<=z;i++){
+      const id=ids[i];
+      if(!m.has(id))m.set(id,{first:i===a,last:i===z,color:b.color,radius:Number(b.radius)||0,fill:b.fill!==false});
+    }
+  });
+  return m;
+}
+function boxCss(bi){
+  if(!bi)return "";
+  const c=/^#[0-9a-fA-F]{6}$/.test(bi.color||"")?bi.color:"#e2a33c",r=Number(bi.radius)||0,b="1px solid "+c;
+  let s="border-left:"+b+";border-right:"+b+";border-radius:0;margin-bottom:0;";
+  if(bi.first){s+="border-top:"+b+";";if(r)s+="border-top-left-radius:"+r+"px;border-top-right-radius:"+r+"px;"}
+  if(bi.last){s+="border-bottom:"+b+";";if(r)s+="border-bottom-left-radius:"+r+"px;border-bottom-right-radius:"+r+"px;"}
+  if(bi.fill!==false)s+="background:"+boxFillHex(c)+";";
+  return s;
+}
+function addBoxRaw(startId,endId){
+  const bs=boxSettings();
+  (S.boxes=S.boxes||[]).push({id:uid(),vol:S.viewVol,startId,endId,color:bs.color,radius:Number(bs.radius)||0,fill:bs.fill!==false});
+}
+function addBox(a,b){
+  const ids=V().map(x=>x.id);let i=ids.indexOf(a),j=ids.indexOf(b);
+  if(i<0||j<0){toast("起点或终点已不在当前页","err");return}
+  if(i>j)[i,j]=[j,i];
+  pushUndo("加外框");addBoxRaw(ids[i],ids[j]);refresh(true);
+  toast("外框已加（"+(j-i+1)+" 行）","ok");
+}
+function boxesHtml(){
+  const arr=(S.boxes||[]).filter(b=>b.vol===S.viewVol);
+  if(!arr.length)return '<div class="hint">还没有外框</div>';
+  const ids=pageItems().list.map(x=>x.id);
+  return arr.map(b=>{
+    const a=ids.indexOf(b.startId),z=ids.indexOf(b.endId),n=(a>=0&&z>=0)?Math.abs(z-a)+1:0;
+    return '<div class="card" style="display:flex;align-items:center;gap:8px;padding:6px 9px;margin-bottom:5px">'+
+      '<span style="width:12px;height:12px;border-radius:3px;background:'+esc(b.color||"#e2a33c")+';flex:0 0 12px"></span>'+
+      '<span class="hint">'+(n?n+" 行":"跨页 / 起点或终点被过滤")+" · 圆角 "+(Number(b.radius)||0)+"px"+(b.fill!==false?" · 带底色":"")+'</span>'+
+      '<span style="margin-left:auto"></span><button class="btn sm" data-act="boxDel" data-id="'+esc(b.id)+'">删除</button></div>';
+  }).join("");
 }
 function renderLine(it){
   const st=styleFor(it),role=guessRole(it),ooc=isOOC(it);
@@ -1944,6 +2001,9 @@ function renderLine(it){
   if(S.markDel.includes(it.id))cls.push("markdel");
   if(S.selected.includes(it.id))cls.push("selected");
   cls.push(...st.classes);
+  const bi=runtime.boxInfo&&runtime.boxInfo.get(it.id);
+  if(bi){cls.push("in-box");if(bi.first)cls.push("box-first");if(bi.last)cls.push("box-last")}
+  if(runtime.boxStart===it.id)cls.push("box-arm");
   const cat=it.cat&&it.cat.startsWith("cat:")?S.categories.find(c=>c.id===it.cat.slice(4)):null;
   const tm=S.filters.yearHide?fmtTime(it.time,false):fmtTime(it.time,true);
   const nmStyle=styleStr(st.name),msgStyle=styleStr(st.msg);
@@ -1955,7 +2015,7 @@ function renderLine(it){
   const dragOn = S.mode==="drag";
   if(dragOn)cls.push("drag-on");
   const handle = dragOn ? '<span class="drag-h" draggable="true" data-drag="1" title="按住拖动改变这一行的位置">⠿</span>' : '';
-  return '<div class="'+cls.join(" ")+'" data-id="'+it.id+'" style="'+styleStr(st.line)+'"'+(dragOn?' draggable="true"':'')+'>'+handle+checkbox+
+  return '<div class="'+cls.join(" ")+'" data-id="'+it.id+'" style="'+cssJoin(styleStr(st.line),boxCss(bi))+'"'+(dragOn?' draggable="true"':'')+'>'+handle+checkbox+
     '<div class="meta">'+
       '<span class="tm" style="'+styleStr(st.time)+'">'+esc(tm)+'</span>'+
       '<span class="nm" style="'+nmStyle+'">'+esc(nameLabel(it))+(wantColon(it)?'':nameGapHtml(it))+'</span>'+
@@ -1999,6 +2059,7 @@ function renderLog(){
   const vname=S.viewVol==="main"?"主页（最终稿）":((currentVol()&&currentVol().name)||"主页");
   const head=pendingBarHtml()+pickBar+'<div class="log-title">'+esc(vname)+' · '+esc(S.name)+' · 共 '+V().length+' 条 · 当前显示 '+total+' 条'+(S.docs.length?' · 实时拼接 '+S.docs.length+' 篇':'')+(S.typoHits?' · 错别字高亮已开启':'')+'</div>';
   const bounds=segBounds();
+  runtime.boxInfo=boxInfoFor(list);
   const chapMap={};if(S.viewVol==="main")chapterList().forEach(c=>{(chapMap[c.itemId]=chapMap[c.itemId]||[]).push(c)});
   $("#logBody").innerHTML=head+(list.length?list.map(it=>{
     const b=it.seg?bounds[it.seg]:null;
@@ -2145,7 +2206,7 @@ function linkLabel(u){
 function switchVol(id){
   if(id===S.viewVol){S.activeVol=S.viewVol;return}
   commitAllEdits();
-  S.viewVol=id;S.activeVol=id;S.page=1;S.selected=[];S.markDel=[];S.typoHits=null;runtime.volAnchor=null;S.mode="browse";
+  S.viewVol=id;S.activeVol=id;S.page=1;S.selected=[];S.markDel=[];S.typoHits=null;runtime.volAnchor=null;runtime.boxStart=null;S.mode="browse";
   refresh(true);
   saveState();   /* 切页立刻落盘：刷新后仍停在这一页，不用再点「查看」 */
 }
@@ -2650,6 +2711,17 @@ layout:()=>'<h3>排版 / 配色</h3>'+(currentVol()&&currentVol().follow===false
   '<div class="row"><button class="btn primary grow" data-act="qcApply">应用改色</button>'+
     '<button class="btn" data-act="qcReset">恢复跟随人物色</button></div>'+
   '<div class="hint" style="margin-top:6px">场外常用灰 #8991a5；骰子 / KP / PL / 场内 / 指定人物都能单独改。规则会进「自定义规则」，可单独改 / 停用 / 删。</div></div>'+
+  '<div class="sec"><div class="sec-t">外框（'+(S.boxes||[]).length+'）</div>'+
+  '<div class="grid2">'+
+    '<div class="field"><label>边框颜色</label><input type="color" data-chg="boxColor" value="'+esc(boxSettings().color)+'"></div>'+
+    '<div class="field"><label>圆角</label><select data-chg="boxRadius">'+
+      [0,2,4,8,12,16,24,32].map(n=>'<option value="'+n+'" '+(Number(boxSettings().radius)===n?"selected":"")+'>'+(n?n+"px":"直角")+'</option>').join("")+'</select></div>'+
+  '</div>'+
+  '<div class="sw" style="margin-top:6px"><label>带底色</label><div class="tg '+(boxSettings().fill!==false?"on":"")+'" data-act="boxFill"></div></div>'+
+  '<div class="row" style="margin-top:8px;flex-wrap:wrap"><button class="btn primary" data-act="boxMode">'+(S.mode==="box"?"退出设定":"点行设定范围")+'</button>'+
+    '<button class="btn" data-act="boxPageAll">整页加框</button>'+
+    '<button class="btn" data-act="boxSegAll">独立段加框</button></div>'+
+  boxesHtml()+'</div>'+
   '<div class="sec"><div class="sec-t">一键预设（点一下加入，可再改）</div><div class="preset-grid">'+
   presetListHtml()+'</div></div>'+
   '<div class="sec"><div class="sec-t">我的预设（保存当前排版 / 配色）</div>'+
@@ -3384,7 +3456,7 @@ function exportLineHtml(it){
     '<span class="n" style="'+styleStr(st.name)+'">'+esc(nameLabel(it))+(wantColon(it)?'':nameGapHtml(it))+'</span>'+
     ((!S.filters.userIdHide&&it.uid)?'<span class="u">('+esc(it.uid)+')</span>':'')+
     (wantColon(it)?'<span class="c" style="'+nameInlineStyle(st)+'">：'+nameGapHtml(it)+'</span>':'');
-  const lineCss=styleStr(st.line)+(whole?';justify-content:'+(whole==="right"?"flex-end":"center"):'');
+  const lineCss=cssJoin(styleStr(st.line)+(whole?';justify-content:'+(whole==="right"?"flex-end":"center"):''),boxCss(runtime.boxInfo&&runtime.boxInfo.get(it.id)));
   const msgCss=styleStr(st.msg)+(whole?';flex:0 1 auto;max-width:72%':'');
   return '<div class="l '+(isOOC(it)?"ooc":"")+' '+(guessRole(it)==="dice"?"dice":"")+(ba?" ba":"")+(whole?" row-"+whole:"")+
     (nb?" name-block":"")+(sc?" name-split "+sc:"")+'" style="'+lineCss+'">'+
@@ -3471,16 +3543,17 @@ function exportLineDoc(it,nameW){
     '<span style="'+cssJoin(styleStr(st.name),docDimStyle(st.name&&st.name.color,"232838",op))+'">'+esc(nameLabel(it))+(wantColon(it)?'':nameGapHtml(it))+'</span>'+
     ((!S.filters.userIdHide&&it.uid)?'<span style="'+cssJoin(cssJoin(styleStr(st.uid),'font-size:7.5pt;color:#aaa'),docDimStyle(st.uid&&st.uid.color,"AAAAAA",op))+'">('+esc(it.uid)+')</span>':'')+
     (wantColon(it)?'<span style="'+cssJoin(nameInlineStyle(st,nameFontPt(st)),docDimStyle(st.name&&st.name.color,"232838",op))+'">：'+nameGapHtml(it)+'</span>':'');
+  const bcss=boxCss(runtime.boxInfo&&runtime.boxInfo.get(it.id)),bex=bcss?';'+bcss:'';
   const tableOpen=whole
-    ? '<table align="'+(whole==="right"?"right":"center")+'" style="width:auto;border-collapse:collapse;border:none;margin:0;padding:0">'
-    : '<table style="width:100%;border-collapse:collapse;border:none;margin:0;padding:0">';
+    ? '<table align="'+(whole==="right"?"right":"center")+'" style="width:auto;border-collapse:collapse;border:none;margin:0;padding:0'+bex+'">'
+    : '<table style="width:100%;border-collapse:collapse;border:none;margin:0;padding:0'+bex+'">';
   /* 剧本格式：名字与正文各占一行。DOC 的表格改成两行单列，避免名字和正文并排。 */
   if(nb)return tableOpen+'<tr><td style="'+metaCss+'">'+meta+'</td></tr>'+
     '<tr><td style="'+msgCss+'">'+content+'</td></tr></table>';
   return tableOpen+'<tr><td style="'+metaCss+'">'+meta+'</td><td style="'+msgCss+'">'+content+'</td></tr></table>';
 }
 function exportHtml(standalone){
-  const items=exportItems(),ce=chapterExport(items);
+  const items=exportItems(),ce=chapterExport(items);runtime.boxInfo=boxInfoFor(items,"main");
   const toc=ce.list.length?'<div class="chap-toc"><h2>目录</h2>'+'<table class="chap-toc-row '+(S.chapLeader==="dot"?"leader-dot":"leader-hyphen")+'">'+ce.list.map(c=>'<tr><td class="chap-toc-i'+(c.level===2?" lv2":"")+'"><a href="#chap_'+c.no+'">'+esc(c.title)+'</a></td><td class="lead"></td><td class="pg">'+c.no+'</td></tr>').join("")+'</table>'+'</div><div class="chap-pagebreak"></div>':"";
   const body='<h2>'+esc(S.name)+'</h2>\n'+toc+items.map(it=>(ce.marks[it.id]||[]).map(c=>'<h2 class="chap-h'+(c.level===2?" lv2":"")+'" id="chap_'+c.no+'">'+esc(c.title)+'</h2>').join("")+exportLineHtml(it)).join("\n");
   if(!standalone)return body;
@@ -3488,7 +3561,7 @@ function exportHtml(standalone){
 }
 function exportDoc(){
   const nameW=(parseFloat(nameColWidth())*10.5).toFixed(1)+"pt";   /* em → 五号字下的 pt */
-  const items=exportItems(),ce=chapterExport(items);
+  const items=exportItems(),ce=chapterExport(items);runtime.boxInfo=boxInfoFor(items,"main");
   const toc=ce.list.length?'<div class="chap-toc"><h2>目录</h2>'+'<table class="chap-toc-row '+(S.chapLeader==="dot"?"leader-dot":"leader-hyphen")+'">'+ce.list.map(c=>'<tr><td class="chap-toc-i'+(c.level===2?" lv2":"")+'"><a href="#chap_'+c.no+'">'+esc(c.title)+'</a></td><td class="lead"></td><td class="pg">'+c.no+'</td></tr>').join("")+'</table>'+'</div><div style="page-break-before:always"></div>':"";
   const body='<h2>'+esc(S.name)+'</h2>\n'+toc+items.map(it=>(ce.marks[it.id]||[]).map(c=>'<h2 class="chap-h'+(c.level===2?" lv2":"")+'"><a name="chap_'+c.no+'"></a>'+esc(c.title)+'</h2>').join("")+exportLineDoc(it,nameW)).join("\n");
   return '<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word"><head><meta charset="UTF-8"><meta http-equiv="Content-Type" content="text/html; charset=utf-8">'+
@@ -3793,9 +3866,18 @@ function docxPara(it,colTwips){
   let pPr='<w:pPr><w:pStyle w:val="Normal"/>'+(jc?'<w:jc w:val="'+(jc==="justify"?"both":jc)+'"/>':'')+ind;
   if(tabPos&&!whole)pPr+='<w:tabs><w:tab w:val="left" w:pos="'+tabPos+'"/></w:tabs>';
   if(st.line.marginBottom)pPr+='<w:spacing w:after="'+Math.round(parseFloat(st.line.marginBottom)*15)+'"/>';
-  const bg=docxHex(st.line.background);if(bg)pPr+='<w:shd w:val="clear" w:color="auto" w:fill="'+(op?dimHex(bg,op):bg)+'"/>';
+  const bi=runtime.boxInfo&&runtime.boxInfo.get(it.id);
+  const bg=bi&&bi.fill!==false?docxHex(boxFillHex(bi.color)):docxHex(st.line.background);
+  if(bg)pPr+='<w:shd w:val="clear" w:color="auto" w:fill="'+(op?dimHex(bg,op):bg)+'"/>';
   const bl=/#([0-9a-fA-F]{6})/.exec(st.line.borderLeft||"");
-  if(bl)pPr+='<w:pBdr><w:left w:val="single" w:sz="18" w:space="4" w:color="'+(op?dimHex(bl[1],op):bl[1].toUpperCase())+'"/></w:pBdr>';
+  let bdr="",bc=bi?(docxHex(bi.color)||"E2A33C"):"";
+  const side=t=>'<w:'+t+' w:val="single" w:sz="8" w:space="4" w:color="'+bc+'"/>';
+  if(bi&&bi.first)bdr+=side("top");
+  if(bl)bdr+='<w:left w:val="single" w:sz="18" w:space="4" w:color="'+(op?dimHex(bl[1],op):bl[1].toUpperCase())+'"/>';
+  else if(bi)bdr+=side("left");
+  if(bi&&bi.last)bdr+=side("bottom");
+  if(bi)bdr+=side("right");
+  if(bdr)pPr+='<w:pBdr>'+bdr+'</w:pBdr>';
   pPr+='</w:pPr>';
   /* 剧本格式：名字一个段落、正文一个段落。名字段去掉缩进 / 制表位，避免 hanging 把名字推走。 */
   if(nb){
@@ -3847,7 +3929,7 @@ function exportDocx(){
   const rels=DOCX_DOC_RELS.replace('</Relationships>',imgs.map(i=>
     '<Relationship Id="'+i.rid+'" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/'+i.name+'"/>').join('')+'</Relationships>');
   const title='<w:p><w:pPr><w:pStyle w:val="Title"/><w:spacing w:after="240"/></w:pPr><w:r><w:t xml:space="preserve">'+docxEsc(S.name)+'</w:t></w:r></w:p>';
-  const items=exportItems(),ce=chapterExport(items);
+  const items=exportItems(),ce=chapterExport(items);runtime.boxInfo=boxInfoFor(items,"main");
   const toc=docxToc(ce.list);
   const paras=items.map(it=>(ce.marks[it.id]||[]).map(docxChapHead).join("")+docxPara(it,colTwips)).join("");
   const doc='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'+
@@ -4013,6 +4095,9 @@ function normalizeState(){
   S.chapters=S.chapters.filter(c=>c&&c.id&&c.itemId).map(c=>({id:String(c.id),itemId:String(c.itemId),name:String(c.name||""),parent:String(c.parent||""),seq:Number(c.seq)||0}));
   S.segments=Array.isArray(S.segments)?S.segments:[];
   S.segments.forEach(s=>{s.rules=Array.isArray(s.rules)?s.rules:[];s.follow=!!s.follow;s.baseline=Array.isArray(s.baseline)?s.baseline:[]});
+  S.boxes=Array.isArray(S.boxes)?S.boxes:[];
+  S.boxes=S.boxes.filter(b=>b&&b.id&&b.startId&&b.endId).map(b=>({id:String(b.id),vol:String(b.vol||"main"),startId:String(b.startId),endId:String(b.endId),color:/^#[0-9a-fA-F]{6}$/.test(b.color||"")?b.color:"#e2a33c",radius:Number(b.radius)||0,fill:b.fill!==false}));
+  S.boxDraft=Object.assign({color:"#e2a33c",radius:8,fill:true},S.boxDraft||{});
   S.mergeOrder=Array.isArray(S.mergeOrder)?S.mergeOrder:[];
   S.mergeDivider=!!S.mergeDivider;S.mergeSkipMain=!!S.mergeSkipMain;S.fileToPool=S.fileToPool===undefined?true:!!S.fileToPool;S.imgMaxW=S.imgMaxW||"420";
   S.dropUnreplacedImg=!!S.dropUnreplacedImg;   /* 旧工程默认 false */
@@ -4115,8 +4200,18 @@ tab:(el)=>setTab(el.dataset.v),
 mode:(el)=>{commitAllEdits();S.mode=el.dataset.v;runtime.chapterArmed=false;runtime.chapterSplit=null;
   if(S.mode==="delete"&&S.tab!=="delete"){S.tab="delete";renderNav()}
   else if(S.mode!=="delete"&&S.tab==="delete"){S.tab="import";renderNav()}
-  dragClearMarks();runtime.dragId=null;runtime.dragOverId=null;
-  refresh(true);toast("已切换到"+({browse:"浏览",select:"多选",delete:"删除",edit:"编辑",drag:"拖拽排序"}[S.mode])+"模式"+(S.mode==="drag"?"：按住行首 ⠿ 拖动，仅调整当前页可见行":""))},
+  dragClearMarks();runtime.dragId=null;runtime.dragOverId=null;runtime.boxStart=null;
+  refresh(true);toast("已切换到"+({browse:"浏览",select:"多选",delete:"删除",edit:"编辑",drag:"拖拽排序",box:"加外框"}[S.mode])+"模式"+(S.mode==="drag"?"：按住行首 ⠿ 拖动，仅调整当前页可见行":(S.mode==="box"?"：点一行设起点、再点一行设终点":"")))},
+boxMode:()=>{commitAllEdits();S.mode=S.mode==="box"?"browse":"box";runtime.boxStart=null;if(S.tab==="delete"){S.tab="import";renderNav()}refresh(true)},
+boxFill:()=>{const b=boxSettings();b.fill=b.fill===false;refresh(true)},
+boxPageAll:()=>{const ids=V().map(x=>x.id);if(!ids.length){toast("当前页没有内容","err");return}addBox(ids[0],ids[ids.length-1])},
+boxSegAll:()=>{
+  const bm=segBounds(),ks=Object.keys(bm);
+  if(!ks.length){toast("当前页没有独立段","err");return}
+  pushUndo("独立段加框");ks.forEach(k=>addBoxRaw(bm[k].first,bm[k].last));refresh(true);
+  toast("已给 "+ks.length+" 个独立段加框","ok");
+},
+boxDel:(el)=>{pushUndo("删除外框");S.boxes=(S.boxes||[]).filter(b=>b.id!==el.dataset.id);refresh(true)},
 pageFirst:()=>{S.page=1;refresh()},pagePrev:()=>{S.page=Math.max(1,S.page-1);refresh();$("#logWrap").scrollTop=0},
 pageNext:()=>{S.page++;refresh();$("#logWrap").scrollTop=0},pageLast:()=>{S.page=Math.max(1,Math.ceil(visibleItems().length/S.pageSize));refresh();$("#logWrap").scrollTop=0},
 toggleTheme:()=>{S.theme=S.theme==="dark"?"light":"dark";document.documentElement.dataset.theme=S.theme;saveSoon()},
@@ -4647,6 +4742,8 @@ personAlias:(el)=>{
   refresh(true);
   toast(next?'已改名为「'+next+'」':'已恢复原名「'+n+'」',"ok");
 },
+boxColor:(el)=>{boxSettings().color=el.value;saveSoon()},
+boxRadius:(el)=>{boxSettings().radius=Number(el.value)||0;refresh(true)},
 pageSize:(el)=>{S.pageSize=+el.value;S.page=1;refresh()},
 quickFind:(el)=>{
   const q=el.value.trim();if(!q)return;
@@ -4901,6 +4998,11 @@ $("#logBody").addEventListener("click",e=>{
   if(e.target.closest("button,input,select,a,img"))return;
   const line=e.target.closest(".line");if(!line)return;
   const id=line.dataset.id;
+  if(S.mode==="box"&&!e.target.closest("[data-act]")){
+    if(!runtime.boxStart){runtime.boxStart=id;refresh();toast("起点已设，再点一行设终点","ok");return}
+    if(runtime.boxStart===id){runtime.boxStart=null;refresh();toast("已取消起点","ok");return}
+    const a=runtime.boxStart;runtime.boxStart=null;addBox(a,id);return
+  }
   if(S.mode==="drag"){return}
   if(S.mode==="delete"){
     pushUndoMerge("删除标记");
