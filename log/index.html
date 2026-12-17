@@ -117,6 +117,8 @@ input[type=file]{display:none}
 .tg::after{content:"";position:absolute;width:15px;height:15px;border-radius:50%;background:#fff;top:2px;left:2px;transition:.15s;box-shadow:0 1px 3px rgba(0,0,0,.2)}
 .tg.on{background:var(--brand)}
 .tg.on::after{left:17px}
+.vol-sw{display:inline-flex;align-items:center;gap:10px;flex:0 0 auto;padding:5px 8px;border:1px solid var(--line);border-radius:8px;background:var(--panel2)}
+.vol-sw .vsl{font-size:11px;color:var(--ink2);white-space:nowrap}
 
 .main{flex:1;display:flex;flex-direction:column;min-width:0;min-height:0}
 .formatbar{flex:0 0 auto;display:flex;align-items:center;gap:5px;flex-wrap:wrap;padding:7px 16px;
@@ -2072,8 +2074,10 @@ function doInsertAt(pos){
   pushUndo("插入 "+seg.length+" 条到主页");
   const sid=uid(),sp=S.pending||{},fp=sp.fromProject&&sp.fromProject!==WS.activeId?(projectById(sp.fromProject)||{}).name:"";
   const nm=(fp?fp+" / ":"")+(sp.name||"分页");
+  const src=pendingSource(),sv=(src.volumes||[]).find(x=>x.id===sp.volId);
+  const segRules=sv?(sv.follow===false?(sv.rules||[]):(src.rules||[])):(src.rules||[]);
   seg.forEach(it=>{it.id=uid();it.seg=sid});
-  (S.segments=S.segments||[]).push({id:sid,name:nm,rules:[],follow:false,baseline:[],created:Date.now()});
+  (S.segments=S.segments||[]).push({id:sid,name:nm,rules:clone(segRules),follow:false,baseline:[],created:Date.now()});
   S.items.splice(Math.max(0,Math.min(pos,S.items.length)),0,...seg);
   if(S.pending)S.pending.armed=false;
   S.typoHits=null;refresh(true);
@@ -2783,12 +2787,13 @@ PANELS.volumes=()=>'<h3>分页 / 素材页</h3><p class="sub">顶部是一排「
   pendingBarHtml()+
   '<div class="sec"><div class="sec-t">分页（'+S.volumes.length+'）</div>'+
   (S.volumes.length?S.volumes.map(v=>
-    '<div class="card" style="display:flex;align-items:center;gap:8px;padding:7px 9px;margin-bottom:6px">'+
+    '<div class="card" style="display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px;padding:7px 9px;margin-bottom:6px">'+
       '<b style="font-size:12px">'+esc(v.name)+'</b><span class="hint">'+(v.items||[]).length+' 条</span>'+
       (S.viewVol===v.id?'<span class="badge-n">当前页</span>':'')+
       '<span style="margin-left:auto"></span>'+
       '<button class="btn sm '+(S.viewVol===v.id?"primary":"")+'" data-act="tabSwitch" data-v="'+esc(v.id)+'">查看 / 挑选</button>'+
-      '<button class="btn sm" data-act="tabFollow" data-id="'+esc(v.id)+'" title="切换是否跟随主页美化">'+(v.follow===false?"独立排版":"跟随主页")+'</button>'+
+      '<div class="vol-sw"><span class="vsl">'+(v.follow===false?'独立排版':'跟随主页')+'</span>'+
+        '<div class="tg '+(v.follow===false?'':'on')+'" data-act="tabFollow" data-id="'+esc(v.id)+'"></div></div>'+
       '<button class="btn sm" data-act="volDel" data-id="'+esc(v.id)+'">删除</button></div>').join(""):
     '<div class="hint">还没有素材页，在下面添加一份。</div>')+
   '</div>'+
