@@ -3444,7 +3444,10 @@ function exportLineDoc(it,nameW){
   const dim=op?'color:#'+dimHex(docxHex(st.msg.color)||(isOOC(it)?"8B90A0":"232838"),op)+';'
     :((isOOC(it)&&!st.msg.color)?'color:#8b90a0;':'');
   const dice=guessRole(it)==="dice"?'font-family:Consolas,monospace;'+(st.msg.fontSize?'':'font-size:9pt;'):'';
-  /* 整块右移：Word 对 div/table 的 margin-left 不稳，放到第一列的 padding-left 最可靠 */
+  /* 整块右移：Word 对 div/table 的 margin-left 不稳，放到第一列的 padding-left 最可靠。
+     第一列被 padding 撑宽后第二列起点跟着右移，名字和正文一起动 = 整块右移；
+     不要再给第二列补同样的 padding-left，否则正文会多移一次（双倍位移）。
+     第二列的 padding-left 只用于 msgShift（正文右移、名字不动），见下方 mShift。 */
   const whole=st.rowAlign;   /* 整行对齐：表格整体靠右 / 居中，名字列也跟着对齐 */
   const metaCss=cssJoin('white-space:nowrap;font-size:10.5pt;vertical-align:top;padding:1pt 2pt 2pt 2pt;'+
     ((ba||sp)?'width:'+nameW+';':'')+(st.line.marginLeft?'padding-left:'+st.line.marginLeft+';':'')+
@@ -3731,17 +3734,20 @@ function docxPara(it,colTwips){
   const namePr='<w:rPr><w:rFonts w:ascii="Calibri" w:eastAsia="等线"/><w:sz w:val="'+nameSz+'"/><w:szCs w:val="'+nameSz+'"/><w:color w:val="'+nameHex+'"/>'+
     (st.name.fontWeight==="700"?"<w:b/>":"")+(st.name.fontStyle==="italic"?"<w:i/>":"")+'</w:rPr>';
   const smallPr='<w:rPr><w:sz w:val="16"/><w:color w:val="'+smallHex+'"/></w:rPr>';
-  /* 正文右移（名字不动）：名字和正文在同一 <w:p>，任何段级 w:ind / w:jc 都会把名字一起推走
-     （Word 靠 hanging 把首行拉回，WPS 等阅读器不保证生效；w:jc 更是整段对齐）。
-     改为：不缩进、不整段对齐，只用「制表位」把正文推到「名字列宽 + 位移量」处，
-     名字始终从段落左边界起；折行后也补一个 tab，让折行停在同一列。 */
-  const mShiftRaw=st.msg.marginLeft?String(st.msg.marginLeft):"";
-  const shiftTw=mShiftRaw?(/%$/.test(mShiftRaw)?Math.round(parseFloat(mShiftRaw)/100*8500):Math.round(parseFloat(mShiftRaw)*15)):0;
-  const pureShift=shiftTw&&!ba;                       /* 纯「正文右移（名字不动）」，不叠加正文列对齐 */
-  const tabPos=pureShift?(colTwips+shiftTw):(ba?colTwips:shiftTw);
-  /* align / 文本对齐只该动正文。段级 w:jc 会连名字一起对齐，所以有 ma 时绝不写 w:jc */
+  /* 名字和正文在同一 <w:p>，任何段级 w:jc 都会把名字一起对齐；w:ind left 也会推走名字，
+     只有 w:ind hanging 能把首行（名字）拉回。所以这里用「hanging 悬挂 + 制表位」定位，
+     w:jc 只在整行对齐（whole）时写。
+     位移量换算：blockIndent（整块右移）= st.line.marginLeft，名字和正文一起动；
+     msgShift（正文右移、名字不动）= st.msg.marginLeft。预览侧是 CSS flex，两者与 ba
+     （正文列对齐）天然叠加；DOCX 只能靠 w:ind + w:tabs 模拟，必须显式相加，
+     绝不能让 ba 分支覆盖掉位移量——那正是「预览对、导出普通格式」的根因。 */
+  const twOf=v=>{const s=String(v||"");return s?(/%$/.test(s)?Math.round(parseFloat(s)/100*8500):Math.round(parseFloat(s)*15)):0};
+  const blockTw=twOf(st.line.marginLeft),shiftTw=twOf(st.msg.marginLeft);
+  /* 正文首行落点 = 名字列宽 + 整块右移 + 正文右移；无列对齐且无正文右移时不用制表位 */
+  const tabPos=(ba||shiftTw)?(colTwips+blockTw+shiftTw):0;
+  /* align / 文本对齐只该动正文。段级 w:jc 会连名字一起对齐，所以有 ma 或制表位时绝不写 w:jc */
   const ma=st.msgAlignOnly;
-  const jc=whole||((pureShift||ma)?"":st.msg.textAlign);
+  const jc=whole||((tabPos||ma)?"":st.msg.textAlign);
   /* 名字与正文先各自拼好：普通情况合成一个 <w:p>；「名字不动 + 正文对齐」改用一行两列无边框表格。
      Word 里同一 <w:p> 无法左右分别对齐（w:jc 作用于整段、右对齐制表位会让长文本往左压住名字），
      表格是唯一可靠结构：第一列名字左对齐，第二列正文按 ma 对齐，折行也留在第二列。 */
@@ -3764,16 +3770,19 @@ function docxPara(it,colTwips){
       '<w:tr><w:tc><w:tcPr><w:tcW w:w="'+w1+'" w:type="dxa"/></w:tcPr>'+cell(nameRuns,"")+'</w:tc>'+
       '<w:tc><w:tcPr><w:tcW w:w="'+w2+'" w:type="dxa"/></w:tcPr>'+cell(bodyRuns,jcVal)+'</w:tc></w:tr></w:tbl>';
   }
-  /* 纯「正文右移」时没有 w:ind，折行会回到行首；在每个 <w:br/> 后补 tab，让折行也停在正文列 */
-  if(pureShift&&!whole)bodyRuns=bodyRuns.replace(/(<w:br[/]><[/]w:r>)/g,'$1<w:r><w:tab/></w:r>');
+  /* 折行起点是 w:ind left（= colTwips+blockTw 或 blockTw），比正文首行落点少一个 shiftTw；
+     有正文右移时在每个 <w:br/> 后补 tab，让折行也停到 tabPos。无 shiftTw 时不能补，
+     否则 Word 会把 tab 跳到下一个默认制表位，折行反而多缩进一格。 */
+  if(shiftTw&&!whole)bodyRuns=bodyRuns.replace(/(<w:br[/]><[/]w:r>)/g,'$1<w:r><w:tab/></w:r>');
   let ind="";
   if(!whole){
-    let left=0,first=0,hang=0;
-    if(st.line.marginLeft){const m2=String(st.line.marginLeft);
-      left=/%$/.test(m2)?Math.round(parseFloat(m2)/100*8500):Math.round(parseFloat(m2)*15)}
+    let first=0,hang=0;
+    let left=blockTw;                                  /* 整块右移 = 段落左边界，也是折行起点 */
     if(st.msg.textIndent)first=Math.round(parseFloat(st.msg.textIndent)*210);
-    if(ba){left=colTwips;hang=colTwips;first=0}
-    /* 不再为 msgShift 写 w:ind left —— 那是名字被推走的根因；blockIndent / 首行缩进仍照旧 */
+    /* 正文列对齐要叠加而不是覆盖：left 再加整块右移，hanging 只收回名字列宽，
+       首行名字落在 blockTw、正文落在 colTwips+blockTw(+shiftTw)。 */
+    if(ba){left=colTwips+blockTw;hang=colTwips;first=0}
+    /* msgShift 绝不写进 w:ind left（会把名字一起推走），只由制表位 + 折行补 tab 实现 */
     if(left||first||hang)ind='<w:ind'+(left?' w:left="'+left+'"':'')+(hang?' w:hanging="'+hang+'"':'')+(first?' w:firstLine="'+first+'"':'')+'/>';
   }
   let pPr='<w:pPr><w:pStyle w:val="Normal"/>'+(jc?'<w:jc w:val="'+(jc==="justify"?"both":jc)+'"/>':'')+ind;
