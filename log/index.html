@@ -4996,11 +4996,11 @@ $("#logBody").addEventListener("click",e=>{
     if(pl&&!e.target.closest("button,input,select,a,img,[data-act]")){toggleVolPick(pl.dataset.id,e);return}
   }
   if(e.target.closest("button,input,select,a,img"))return;
-  const line=e.target.closest(".line");if(!line)return;
+  const line=e.target.closest(".line");
+  if(!line){if(S.mode==="box"&&runtime.boxStart){runtime.boxStart=null;refresh()}return}
   const id=line.dataset.id;
   if(S.mode==="box"&&!e.target.closest("[data-act]")){
     if(!runtime.boxStart){runtime.boxStart=id;refresh();toast("起点已设，再点一行设终点","ok");return}
-    if(runtime.boxStart===id){runtime.boxStart=null;refresh();toast("已取消起点","ok");return}
     const a=runtime.boxStart;runtime.boxStart=null;addBox(a,id);return
   }
   if(S.mode==="drag"){return}
