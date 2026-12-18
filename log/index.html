@@ -2092,10 +2092,14 @@ function renderToolbar(){
   $("#projName").value=S.name;
 }
 /* 保留原格式：把「名字 + 冒号 + 正文」拼回一整段，用无名字的自定义行走原有正文管线，
-   这样局部格式 / 图片码 / 本地替换图都不丢，也不会再挂徽章 / 时间 / 人物色。 */
-function rawView(it){
+   这样局部格式 / 图片码 / 本地替换图都不丢，也不会再挂徽章 / 时间 / 人物色。
+   编辑模式写回时要按同一个前缀剥掉，否则下次渲染会再拼一次名字。 */
+function rawPrefixOf(it){
   const n=displayNameOf(it),has=!!String(n||"").trim();
-  const p=has?n+(wantColon(it)?"：":" "):"";
+  return has?n+(wantColon(it)?"：":" "):"";
+}
+function rawView(it){
+  const p=rawPrefixOf(it);
   const v=Object.assign({},it,{nickname:"",uid:"",cat:"",custom:true,manualOOC:false,role:"",time:0,
     message:p+String(it.message||"")});
   if(it.html)v.html=esc(p)+it.html;else v.html="";
@@ -2202,6 +2206,7 @@ function renderLine(it){
   const mh=msgHtml(it);
   const diceHl = st.classes.includes("dice-hl") ? mh.replace(/(D100=\d+\/\d+)/g,'<span class="d100">$1</span>') : mh;
   const editable = S.mode==="edit" ? ' contenteditable="true" data-editmsg="1"' : '';
+  const editableRaw = S.mode==="edit" ? ' contenteditable="true" data-editmsg="1" data-editraw="1"' : '';
   const checkbox = (S.mode==="delete"||S.mode==="select"||S.mode==="range") ?
     '<input class="ck" type="checkbox" data-act="rowCheck" data-id="'+it.id+'" '+(S.mode==="delete"? (S.markDel.includes(it.id)?"checked":"") : (S.selected.includes(it.id)?"checked":""))+'>':'';
   const dragOn = S.mode==="drag";
@@ -2218,7 +2223,7 @@ function renderLine(it){
   if(it.raw){
     const v=rawView(it);
     return '<div class="'+cls.join(" ")+'" data-id="'+it.id+'" style="'+cssJoin(styleStr(st.line),boxCss(bi))+'"'+(dragOn?' draggable="true"':'')+'>'+handle+checkbox+
-      '<div class="msg raw-msg" style="'+styleStr(st.msg)+'">'+msgHtml(v)+'</div>'+tools+'</div>';
+      '<div class="msg raw-msg" style="'+styleStr(st.msg)+'"'+editableRaw+'>'+msgHtml(v)+'</div>'+tools+'</div>';
   }
   return '<div class="'+cls.join(" ")+'" data-id="'+it.id+'" style="'+cssJoin(styleStr(st.line),boxCss(bi))+'"'+(dragOn?' draggable="true"':'')+'>'+handle+checkbox+
     '<div class="meta">'+
@@ -2663,6 +2668,24 @@ function commitEditMsg(msgEl){
   const line=msgEl.closest(".line");if(!line)return;
   const it=V().find(x=>x.id===line.dataset.id);if(!it)return;
   const o=serializeEditable(msgEl);
+  if(it.raw&&msgEl.dataset&&msgEl.dataset.editraw==="1"){
+    /* 保留原格式行：编辑区显示的是 rawView 拼回的「名字：正文」整段，
+       写回时按同一个前缀剥掉，只把正文存进 it.message / it.html，名字与 Word 原格式不动。 */
+    const p=rawPrefixOf(it),shown=p+String(it.message||"");
+    if(o.text===shown)return;
+    const hp=esc(p);
+    if(p&&o.text.startsWith(p)){
+      it.message=o.text.slice(p.length);
+      /* 前缀没动但被套了局部格式标签时，o.html 开头不再是纯前缀文本；
+         此时放弃 it.html 让 msgHtml 按纯文本重建，绝不能把整段塞回去造成前缀重复。 */
+      it.html=o.html.startsWith(hp)?o.html.slice(hp.length):"";
+    }else{
+      /* 前缀被改 / 删掉：整段就是正文，之后不再拼回名字 */
+      it.message=o.text;it.html=o.html.startsWith(hp)?o.html.slice(hp.length):"";
+      it.nickname="";it.uid="";it.cat="";it.role="";
+    }
+    S.typoHits=null;saveSoon();return;
+  }
   if(it.message===o.text&&it.html===o.html)return;
   it.message=o.text;it.html=o.html;S.typoHits=null;saveSoon();
 }
