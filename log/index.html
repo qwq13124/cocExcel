@@ -820,11 +820,20 @@ function docxFmtReadRPr(rPr,f){
   if(docxFmtBool(i)){f.fontStyle="italic";f._i=true}
   if(c){const h=docxFmtAttr(c,"val");if(h&&h!=="auto"&&/^[0-9a-f]{6}$/i.test(h)){f.color="#"+h;f._color=h.toUpperCase()}}
 }
-function docxParaFmt(p){
+/* 段落样式（word/styles.xml 里的 w:style）：颜色 / 字号 / 字体常只写在样式里，
+   段落自身只有 w:pStyle 引用。不解析样式链的话「正文由此开始」这类标题会退化成黑色小字。 */
+const DOCFMT_STYLE_CHAR=["fontSize","_sz","fontFamily","_ea","_ascii","fontWeight","_b","fontStyle","_i","color","_color"];
+function docxStyleFmt(style){
+  const f={},ch=(root,n)=>Array.from(root.childNodes).filter(x=>x.nodeType===1&&x.localName===n);
+  docxFmtReadRPr(ch(style,"pPr")[0]?ch(ch(style,"pPr")[0],"rPr")[0]||null:null,f);
+  docxFmtReadRPr(ch(style,"rPr")[0]||null,f);   /* w:style/w:rPr 优先于 w:pPr/w:rPr */
+  return f;
+}
+function docxParaFmt(p,styleFmt){
   const f={},children=(root,n)=>Array.from(root.childNodes).filter(x=>x.nodeType===1&&x.localName===n);
   const pPr=children(p,"pPr")[0];
   if(pPr){
-    docxFmtReadRPr(children(pPr,"rPr")[0]||null,f);   /* 段落默认字符格式打底 */
+    docxFmtReadRPr(children(pPr,"rPr")[0]||null,f);   /* 段落标记格式：最低优先级 */
     const jc=children(pPr,"jc")[0],v=docxFmtAttr(jc,"val");
     if(v){f.align=v==="both"?"justify":v;f._jc=v}
     const ind=children(pPr,"ind")[0];
@@ -851,6 +860,9 @@ function docxParaFmt(p){
       if(ln)f.lineHeight=rule&&rule!=="auto"?docxFmtTw(ln):String(Math.round(ln/240*100)/100);
     }
   }
+  /* 样式只补字符格式：段落直接写的 align / ind / spacing 已经算好了，不能被样式冲掉；
+     反过来样式色 / 字号要盖过 w:pPr/w:rPr 的段落标记格式（那个不影响段内文字）。 */
+  if(styleFmt)DOCFMT_STYLE_CHAR.forEach(k=>{if(k in styleFmt)f[k]=styleFmt[k]});
   /* 段内第一个显式 rPr 覆盖段落默认：Word 里 run 级格式优先；跳过嵌套 w:p，与 docxParaText 一致 */
   let hit=null;
   (function walk(node){
@@ -883,20 +895,26 @@ function attachDocFmt(items,text){
     const dn=typeof displayNameOf==="function"?String(displayNameOf(it)||""):"";
     const cand=[m];
     [dn,n].forEach(nm=>{if(nm){cand.push(nm+"："+m,nm+": "+m,nm+":"+m,nm+"： "+m,nm+" "+m)}});
+    const fullKeys=cand.map(normalizePastedText).filter(Boolean);
     m.split("\n").forEach(p=>{if(p)cand.push(p)});   /* named 解析器会把多行并进一条 */
     const keys=cand.map(normalizePastedText).filter(Boolean);
+    /* 标题级格式（样式链带出的大字号 / 分割线）只认完整文本精确命中：
+       named 会把多段并进一条，宽松匹配会把整段长文本错套成蓝色大标题。 */
+    const isTitle=f=>!!f&&(!!f.divider||(f._sz&&f._sz>=26));
     /* named 解析器会剥掉「1. / （一）」这类行首编号；剥掉编号后相同也算命中，
        但只允许很短的前缀差，避免短文本误命中到别的行 */
     const stripNum=s=>s.replace(/^\s*(?:\d+[.、)）]|[(（][一二三四五六七八九十\d]+[)）])\s*/,"");
-    const matchLine=l=>keys.includes(l)||keys.some(k=>k.length>=4&&(stripNum(l)===k||(l.endsWith(k)&&l.length-k.length<=6)));
+    const matchLine=l=>keys.includes(l)||keys.some(k=>k.length>=4&&(stripNum(l)===k||(l.endsWith(k)&&l.length-k.length<=10)));
     /* 先按原文行顺序对齐：解析器拆名字 / 合并行后，顺序比全文查表可靠，命中率也高 */
     for(let j=cur;j<lines.length;j++){
       const l=lines[j];if(!l)continue;
       const f=DOCFMT_TEXT.get(l);
-      if(f&&matchLine(l)){it.docFmt=clone(f);applyDocNameColor(it,f);cur=j+1;return}
+      if(f&&matchLine(l)&&(!isTitle(f)||fullKeys.includes(l))){it.docFmt=clone(f);applyDocNameColor(it,f);cur=j+1;return}
     }
     /* 兜底：全局查表（重复文本 / 顺序错乱时仍尽量挂上） */
-    for(const k of keys){if(DOCFMT_TEXT.has(k)){const f=DOCFMT_TEXT.get(k);it.docFmt=clone(f);applyDocNameColor(it,f);return}}
+    for(const k of keys){if(DOCFMT_TEXT.has(k)){const f=DOCFMT_TEXT.get(k);
+      if(isTitle(f)&&!fullKeys.includes(k))continue;
+      it.docFmt=clone(f);applyDocNameColor(it,f);return}}
   });
   return items;
 }
@@ -908,13 +926,41 @@ async function docxToText(f){
   const xml=new TextDecoder("utf-8").decode(await zipReadEntry(u8,e));
   const doc=new DOMParser().parseFromString(xml,"application/xml");
   if(doc.getElementsByTagName("parsererror").length)throw new Error("docx 正文解析失败，文件可能已损坏");
+  /* 样式表：w:pStyle 引用的 heading 等样式，颜色 / 字号 / 字体常只写在这里 */
+  const STYLES={},se=zipFindEntry(u8,"word/styles.xml");
+  if(se){
+    try{
+      const sd=new DOMParser().parseFromString(new TextDecoder("utf-8").decode(await zipReadEntry(u8,se)),"application/xml");
+      const ss=sd.getElementsByTagNameNS("*","style");
+      for(let j=0;j<ss.length;j++){
+        const id=docxFmtAttr(ss[j],"styleId");
+        if(id)STYLES[id]=docxStyleFmt(ss[j]);
+      }
+    }catch(err){}
+  }
+  const kid=(p,n)=>{const a=Array.from(p.childNodes).filter(x=>x.nodeType===1&&x.localName===n);return a[0]||null};
   const ps=doc.getElementsByTagNameNS("*","p");
   const lines=[];
+  let divider=null;
   for(let i=0;i<ps.length;i++){
     const t=docxParaText(ps[i]);
     lines.push(t);
-    const k=normalizePastedText(t),fmt=docxParaFmt(ps[i]);
-    if(k&&Object.keys(fmt).length){
+    const k=normalizePastedText(t);
+    if(!k){
+      /* 空段落的 w:pBdr/w:bottom 是 Word 里独立成行的一条分割线，
+         不是「给每行加下边框」；只把这一条挂到紧随其后的非空段落上。 */
+      const bd=kid(kid(ps[i],"pPr")||{childNodes:[]},"pBdr"),bt=bd?kid(bd,"bottom"):null;
+      if(bt&&docxFmtAttr(bt,"val")==="single"){
+        const sz=docxFmtNum(docxFmtAttr(bt,"sz"))||4,sp=docxFmtNum(docxFmtAttr(bt,"space"));
+        let c=docxFmtAttr(bt,"color");if(!c||c==="auto")c="B7BFD4";
+        c=c.toUpperCase();divider={sz:sz,space:sp,color:c,css:"1px solid #"+c};
+      }
+      continue;
+    }
+    const st=kid(kid(ps[i],"pPr")||{childNodes:[]},"pStyle");
+    const fmt=docxParaFmt(ps[i],STYLES[st?docxFmtAttr(st,"val"):""]);
+    if(divider){fmt.divider=divider;divider=null}
+    if(Object.keys(fmt).length){
       DOCFMT_TEXT.set(k,fmt);
       /* 段落里有 w:br 时文本是多行；按行也登记一次，供「Word 原样」逐行导入命中 */
       k.split("\n").forEach(sub=>{const s=normalizePastedText(sub);if(s)DOCFMT_TEXT.set(s,fmt)});
@@ -1998,6 +2044,7 @@ function applyDocFmt(st,it){
   if(f.fontStyle)m.fontStyle=f.fontStyle;
   if(f.color)m.color=f.color;
   ["marginLeft","marginRight","marginTop","marginBottom"].forEach(k=>{if(f[k])l[k]=f[k]});
+  if(f.divider)l.borderTop=f.divider.css;   /* 空段落下边框 → 这一段顶部的分割线 */
   return st;
 }
 function rawFmtCss(it){const st=styleFor(it);return cssJoin(styleStr(st.line),styleStr(st.msg))}
@@ -4050,6 +4097,7 @@ function docxPara(it,colTwips){
     let bdr="",bc=bi?(docxHex(bi.color)||"E2A33C"):"";
     const side=t=>'<w:'+t+' w:val="single" w:sz="8" w:space="4" w:color="'+bc+'"/>';
     if(bi&&bi.first)bdr+=side("top");
+    else if(f.divider)bdr+='<w:top w:val="single" w:sz="'+f.divider.sz+'" w:space="'+f.divider.space+'" w:color="'+f.divider.color+'"/>';
     if(bi)bdr+=side("left");
     if(bi&&bi.last)bdr+=side("bottom");
     if(bi)bdr+=side("right");
