@@ -178,6 +178,7 @@ input[type=file]{display:none}
 .line.bubble{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:9px 13px;margin-bottom:7px}
 .line.in-box{margin-bottom:0}
 .line.box-arm{outline:2px dashed var(--brand);outline-offset:-2px}
+.line.range-arm{outline:2px solid var(--green);outline-offset:-2px;background:var(--green-soft)}
 .line.divider{border-bottom:1px dashed var(--line);padding-bottom:11px;margin-bottom:9px}
 /* 剧本格式：名字独占一行、正文另起一行。之前只给 .nm 设 display:block，
    但 .line 是 flex、.meta 与 .msg 并排，名字根本不会换行 —— 必须整行改 block。 */
@@ -838,19 +839,6 @@ function docxParaFmt(p){
         if(H)f.textIndent=docxFmtTw(-H);
         if(FC)f.textIndent=(FC/100)+"em";}   /* Word 里字符单位优先于 twips */
     }
-    const pb=children(pPr,"pBdr")[0];
-    if(pb){
-      const o={};
-      ["top","left","bottom","right"].forEach(side=>{
-        const el=children(pb,side)[0];if(!el)return;
-        const val=docxFmtAttr(el,"val");if(!val||val==="nil"||val==="none")return;
-        const d={val:val,sz:docxFmtAttr(el,"sz")||"4",space:docxFmtAttr(el,"space")||"0",color:docxFmtAttr(el,"color")||"auto"};
-        o[side]=d;
-        const hex=/^[0-9a-fA-F]{6}$/.test(d.color)?"#"+d.color:"#888888";
-        f["border"+side[0].toUpperCase()+side.slice(1)]=Math.max(0.5,docxFmtNum(d.sz)/8)+"pt solid "+hex;
-      });
-      if(Object.keys(o).length)f._bdr=o;
-    }
     const sp=children(pPr,"spacing")[0];
     if(sp){
       const be=docxFmtNum(docxFmtAttr(sp,"before")),af=docxFmtNum(docxFmtAttr(sp,"after")),
@@ -1225,10 +1213,10 @@ function isOOC(item){
   return isOOCText(item.message);
 }
 function autoAssignRoles(items){
-  const cnt={}; items.forEach(it=>{if(!it.isDice&&!it.raw)cnt[it.nickname]=(cnt[it.nickname]||0)+1});
+  const cnt={}; items.forEach(it=>{if(!it.isDice&&!it.raw&&it.nickname)cnt[it.nickname]=(cnt[it.nickname]||0)+1});
   const sorted=Object.keys(cnt).sort((a,b)=>cnt[b]-cnt[a]);
   items.forEach(it=>{
-    if(it.raw)return;                 /* 保留原格式的行不是对话，不计入 PL / KP / 骰子人物 */
+    if(it.raw||!it.nickname)return;      /* 保留原格式的行、无名字的整段文本，不计入 PL / KP / 骰子人物 */
     if(it.isDice){
       it.role="dice";
       if(!S.persons[it.nickname])S.persons[it.nickname]={role:"dice",color:"#8991a5",style:{}};
@@ -1522,11 +1510,12 @@ function parseByFormat(text,fmt,noFallback){
   const out=[];
   if(fmt==="auto")return parseAutoBest(t).items;
   /* Word 原样：.docx 上传专用。一个 Word 段落 = 一行，不拆名字、不合并行、
-     不留占位人名，docFmt 100% 命中并自动标记「保留原格式」，导入与导出逐段对齐。 */
+     不留占位人名，docFmt 100% 命中但先只存着；默认仍是 log 整理格式，
+     由用户手动标记「保留原格式」后才按 Word 原格式渲染 / 导出。 */
   if(fmt==="docxraw"){
     for(const ln of t.split("\n")){
       if(!ln.trim())continue;
-      const it=mk({n:"",m:ln});it.nickname="";it.raw=true;
+      const it=mk({n:"",m:ln});it.nickname="";
       const f=DOCFMT_TEXT.get(normalizePastedText(ln));
       if(f)it.docFmt=clone(f);
       out.push(it);
@@ -1982,8 +1971,7 @@ function applyDocFmt(st,it){
   if(f.fontWeight)m.fontWeight=f.fontWeight;
   if(f.fontStyle)m.fontStyle=f.fontStyle;
   if(f.color)m.color=f.color;
-  ["marginLeft","marginRight","marginTop","marginBottom",
-   "borderTop","borderLeft","borderBottom","borderRight"].forEach(k=>{if(f[k])l[k]=f[k]});
+  ["marginLeft","marginRight","marginTop","marginBottom"].forEach(k=>{if(f[k])l[k]=f[k]});
   return st;
 }
 function rawFmtCss(it){const st=styleFor(it);return cssJoin(styleStr(st.line),styleStr(st.msg))}
@@ -2063,12 +2051,12 @@ function renderFormatBar(){
     '<span class="fb-tip">用鼠标在正文里划选一段字 → 直接点上方按钮（可连续叠加）</span>';
 }
 function renderToolbar(){
-  const modes=[["browse","浏览"],["select","多选"],["delete","删除"],["edit","编辑"],["drag","拖拽排序"],["box","加外框"]];
+  const modes=[["browse","浏览"],["select","多选"],["range","批量多选"],["delete","删除"],["edit","编辑"],["drag","拖拽排序"],["box","加外框"]];
   const {total}=pageItems();const pages=Math.max(1,Math.ceil(total/S.pageSize));
   if(S.page>pages)S.page=pages;
   $("#toolbar").innerHTML=
     '<div class="seg">'+modes.map(([v,l])=>'<button class="'+(S.mode===v?"on":"")+'" data-act="mode" data-v="'+v+'">'+l+'</button>').join("")+'</div>'+
-    '<span class="hint" style="white-space:nowrap">模式：'+({browse:"点选文字可局部排版",select:"点击行可批量选择",delete:"点击行标记待删除",edit:"可直接修改正文（Enter 换行）",drag:"按住行首手柄拖动，放到目标行上/下半区决定插到前面还是后面",box:"点一行设起点、再点一行设终点"}[S.mode])+'</span>'+
+    '<span class="hint" style="white-space:nowrap">模式：'+({browse:"点选文字可局部排版",select:"点击行可批量选择",range:"点一行设开头、再点一行设结尾，中间自动全选；可跨页、可连续框多段",delete:"点击行标记待删除",edit:"可直接修改正文（Enter 换行）",drag:"按住行首手柄拖动，放到目标行上/下半区决定插到前面还是后面",box:"点一行设起点、再点一行设终点"}[S.mode])+'</span>'+
     '<div class="sp"></div>'+
     '<select data-chg="pageSize">'+[100,200,300,500,1000].map(n=>'<option value="'+n+'" '+(S.pageSize===n?"selected":"")+'>每页 '+n+' 条</option>').join("")+'</select>'+
     '<input type="text" id="quickFind" placeholder="快速定位文字…" data-chg="quickFind">'+
@@ -2086,8 +2074,27 @@ function rawView(it){
   if(it.html)v.html=esc(p)+it.html;else v.html="";
   return v;
 }
+/* 批量多选：点一行设开头、再点一行设结尾，区间全部自动选中。
+   区间按 allItems() 的全局顺序（主页 → 各分页）取，天然跨分页标签与翻页；
+   rangeBase 记住「本段开始前」的已选，可连续框多段累加，切页不清空。 */
+function rangePick(id){
+  const ids=allItems().map(x=>x.id),i=ids.indexOf(id);if(i<0)return;
+  pushUndoMerge("批量多选");
+  if(!runtime.rangeStart){
+    runtime.rangeStart=id;runtime.rangeBase=clone(S.selected||[]);
+    const set=new Set(S.selected||[]);for(let k=i;k<ids.length;k++)set.add(ids[k]);
+    S.selected=[...set];refresh();
+    toast("开头已设（第 "+(i+1)+" 条），再点一行设结尾；中途可切页","ok");return;
+  }
+  const si=ids.indexOf(runtime.rangeStart);
+  if(si<0){runtime.rangeStart=null;runtime.rangeBase=null;refresh();return}
+  const lo=Math.min(si,i),hi=Math.max(si,i),set=new Set(runtime.rangeBase||[]);
+  for(let k=lo;k<=hi;k++)set.add(ids[k]);
+  S.selected=[...set];runtime.rangeStart=null;runtime.rangeBase=null;refresh();
+  toast("已全选第 "+(lo+1)+" ~ "+(hi+1)+" 条，当前共选中 "+S.selected.length+" 条；可继续框下一段","ok");
+}
 function rawBatch(ids,v){
-  const set=new Set(ids),hit=V().filter(it=>set.has(it.id)&&!!it.raw!==v);
+  const set=new Set(ids),hit=allItems().filter(it=>set.has(it.id)&&!!it.raw!==v);   /* 跨页：ids 里含别页的行也一起处理 */
   if(!hit.length){toast("没有需要处理的行","err");return}
   pushUndo(v?"标记保留原格式":"取消保留原格式");
   hit.forEach(it=>it.raw=v);refresh(true);toast("已处理 "+hit.length+" 行","ok");
@@ -2161,13 +2168,14 @@ function renderLine(it){
   if(!it.raw)cls.push(...st.classes);
   if(bi){cls.push("in-box");if(bi.first)cls.push("box-first");if(bi.last)cls.push("box-last")}
   if(runtime.boxStart===it.id)cls.push("box-arm");
+  if(S.mode==="range"&&runtime.rangeStart===it.id)cls.push("range-arm");
   const cat=it.cat&&it.cat.startsWith("cat:")?S.categories.find(c=>c.id===it.cat.slice(4)):null;
   const tm=S.filters.yearHide?fmtTime(it.time,false):fmtTime(it.time,true);
   const nmStyle=styleStr(st.name),msgStyle=styleStr(st.msg);
   const mh=msgHtml(it);
   const diceHl = st.classes.includes("dice-hl") ? mh.replace(/(D100=\d+\/\d+)/g,'<span class="d100">$1</span>') : mh;
   const editable = S.mode==="edit" ? ' contenteditable="true" data-editmsg="1"' : '';
-  const checkbox = (S.mode==="delete"||S.mode==="select") ?
+  const checkbox = (S.mode==="delete"||S.mode==="select"||S.mode==="range") ?
     '<input class="ck" type="checkbox" data-act="rowCheck" data-id="'+it.id+'" '+(S.mode==="delete"? (S.markDel.includes(it.id)?"checked":"") : (S.selected.includes(it.id)?"checked":""))+'>':'';
   const dragOn = S.mode==="drag";
   if(dragOn)cls.push("drag-on");
@@ -2368,7 +2376,9 @@ function linkLabel(u){
 function switchVol(id){
   if(id===S.viewVol){S.activeVol=S.viewVol;return}
   commitAllEdits();
-  S.viewVol=id;S.activeVol=id;S.page=1;S.selected=[];S.markDel=[];S.typoHits=null;runtime.volAnchor=null;runtime.boxStart=null;S.mode="browse";
+  S.viewVol=id;S.activeVol=id;S.page=1;S.markDel=[];S.typoHits=null;runtime.volAnchor=null;runtime.boxStart=null;
+  /* 批量多选要能跨页：切页保留 S.selected、range 模式和尚未收尾的起点 */
+  if(S.mode!=="range")S.mode="browse";
   refresh(true);
   saveState();   /* 切页立刻落盘：刷新后仍停在这一页，不用再点「查看」 */
 }
@@ -2650,7 +2660,7 @@ function closeModal(){$("#modalRoot").innerHTML=""}
 /* ===================== 面板 ===================== */
 function targetOptions(sel){
   let h=TARGETS.map(([v,l])=>'<option value="'+v+'" '+(sel===v?"selected":"")+'>'+esc(l)+'</option>').join("");
-  const cnt={};allItems().forEach(i=>{if(!i.raw)cnt[i.nickname]=(cnt[i.nickname]||0)+1});
+  const cnt={};allItems().forEach(i=>{if(!i.raw&&i.nickname)cnt[i.nickname]=(cnt[i.nickname]||0)+1});
   const names=Object.keys(cnt).sort((a,b)=>cnt[b]-cnt[a]);
   if(names.length)h+='<optgroup label="指定人物">'+names.map(n=>'<option value="person:'+esc(n)+'" '+(sel==="person:"+n?"selected":"")+'>'+esc(displayLabelOf(n))+'</option>').join("")+'</optgroup>';
   if(S.categories.length)h+='<optgroup label="自定义分类">'+S.categories.map(c=>'<option value="cat:'+c.id+'" '+(sel==="cat:"+c.id?"selected":"")+'>'+esc(c.name)+'</option>').join("")+'</optgroup>';
@@ -2718,7 +2728,7 @@ function presetDetail(){
     ruleRows(p.id)+'</div>';
 }
 function personRows(){
-  const cnt={};allItems().forEach(i=>{if(!i.raw)cnt[i.nickname]=(cnt[i.nickname]||0)+1});
+  const cnt={};allItems().forEach(i=>{if(!i.raw&&i.nickname)cnt[i.nickname]=(cnt[i.nickname]||0)+1});
   const names=Object.keys(cnt).sort((a,b)=>cnt[b]-cnt[a]);
   if(!names.length)return '<div class="hint">导入 log 后会自动列出所有人物。</div>';
   return names.map(n=>{
@@ -2811,7 +2821,7 @@ import:()=>'<h3>导入 Log</h3><p class="sub">支持直接加载染色器链接�
   '<button class="btn" data-act="pickFile">上传文件</button><input type="file" id="fileInput" accept=".txt,.json,.log,.md,.html,.htm,.doc,.docx,.mht,.mhtml" multiple></div>'+
   '<div class="sw"><label>上传文件放进拼接池<small>关掉才按「导入方式」合并成一个 log</small></label><div class="tg '+(S.fileToPool?"on":"")+'" data-act="fileToPool"></div></div>'+
   (S.docs.length?'<div class="row" style="margin-top:6px"><button class="btn sm primary grow" data-act="tab" data-v="merge">去「拼接 Log」查看 / 排序（'+S.docs.length+' 篇）</button></div>':'')+
-  '<div class="hint" style="margin-top:6px">上传的文件<b>默认各自成为一篇加入拼接池</b>，按时间排序，远的在前。关掉下方开关才按「导入方式」合并。<br>Word .docx 在「自动识别」下按<b>Word 原样</b>导入：每段一行、带原字号 / 排列 / 颜色，并自动标记保留原格式；想拆成对话行请手动选别的识别格式。纯二进制 .doc 请先在 Word 里另存为 .docx 或 .txt。</div></div>'+
+  '<div class="hint" style="margin-top:6px">上传的文件<b>默认各自成为一篇加入拼接池</b>，按时间排序，远的在前。关掉下方开关才按「导入方式」合并。<br>Word .docx 在「自动识别」下按<b>Word 原样</b>导入：每段一行，原字号 / 排列 / 颜色先存着；默认仍是 log 整理格式，手动标记「保留原格式」后才按 Word 原格式显示。想直接拆成对话行请手动选别的识别格式。纯二进制 .doc 请先在 Word 里另存为 .docx 或 .txt。</div></div>'+
   '<div class="sec"><div class="sec-t">当前</div><div class="hint">当前稿 '+S.items.length+' 条 · 拼接池 '+S.docs.length+' 篇</div></div>'+
   rawPanelHtml(),
 
@@ -3018,10 +3028,11 @@ export:()=>'<h3>保存 / 导出</h3><p class="sub">改动自动存到浏览器�
 };
 PANELS.chapter=()=>'<h3>章节设置</h3><p class="sub">在这里管理章节目录、分节，以及设置导出目录样式。</p>'+chapterPanelHtml();
 function rawPanelHtml(){return '<div class="sec"><div class="sec-t">保留原格式（'+V().filter(it=>it.raw).length+' 行）</div>'+
-  '<div class="hint" style="margin:0 0 8px">选中的行不再按对话行渲染，名字与正文拼回一整段；从 .docx 上传的行会连带还原原文的字体大小与排列。</div>'+
+  '<div class="hint" style="margin:0 0 8px">选中的行不再按对话行渲染，名字与正文拼回一整段；从 .docx 上传的行标记后会连带还原原文的字体大小与排列。</div>'+
   '<div class="grid2"><button class="btn primary" data-act="rawMark">选中行 → 保留原格式</button>'+
     '<button class="btn" data-act="rawUnmark">选中行 → 恢复</button></div>'+
-  '<button class="btn block danger" data-act="rawClear" style="margin-top:8px">清空当前页全部标记</button></div>'+
+  '<div class="grid2" style="margin-top:8px"><button class="btn danger" data-act="rawClear">取消当前页全部</button>'+
+    '<button class="btn danger" data-act="rawClearAll">取消全部（含分页）</button></div></div>'+
   '<div class="sec"><div class="sec-t">按分类整批</div>'+
   '<div class="field"><select id="rawCat"><option value="">选择分类…</option>'+
     S.categories.map(c=>'<option value="'+esc(c.id)+'">'+esc(c.name)+'</option>').join("")+'</select></div>'+
@@ -3983,23 +3994,14 @@ function docxBodyRuns(it,bodyPr){
 function docxPara(it,colTwips){
   if(it.raw){
     const v=rawView(it),bi=runtime.boxInfo&&runtime.boxInfo.get(it.id);
-    const f=it.docFmt||{},spc=f._spc,ind=f._ind,db=f._bdr||{};
+    const f=it.docFmt||{},spc=f._spc,ind=f._ind;
     let p='<w:pPr><w:pStyle w:val="Normal"/>';
-    /* pBdr：外框优先，Word 原边框补空缺边；OOXML 子元素按 top/left/bottom/right 顺序 */
-    const bc=bi?(docxHex(bi.color)||"E2A33C"):"",sides={};
-    const boxSide=t=>'<w:'+t+' w:val="single" w:sz="8" w:space="4" w:color="'+bc+'"/>';
-    if(bi){
-      if(bi.first)sides.top=boxSide("top");
-      sides.left=boxSide("left");
-      if(bi.last)sides.bottom=boxSide("bottom");
-      sides.right=boxSide("right");
-    }
-    ["top","left","bottom","right"].forEach(t=>{
-      if(sides[t]||!db[t])return;
-      const d=db[t];
-      sides[t]='<w:'+t+' w:val="'+d.val+'" w:sz="'+d.sz+'" w:space="'+d.space+'" w:color="'+d.color+'"/>';
-    });
-    const bdr=["top","left","bottom","right"].map(t=>sides[t]||"").join("");
+    let bdr="",bc=bi?(docxHex(bi.color)||"E2A33C"):"";
+    const side=t=>'<w:'+t+' w:val="single" w:sz="8" w:space="4" w:color="'+bc+'"/>';
+    if(bi&&bi.first)bdr+=side("top");
+    if(bi)bdr+=side("left");
+    if(bi&&bi.last)bdr+=side("bottom");
+    if(bi)bdr+=side("right");
     if(bdr)p+='<w:pBdr>'+bdr+'</w:pBdr>';
     if(bi&&bi.fill!==false)p+='<w:shd w:val="clear" w:color="auto" w:fill="'+(docxHex(boxFillHex(bi.color))||"F9EDD8")+'"/>';
     /* Word 原格式：用 .docx 里的 twips 原值，不靠 CSS 反算，保证字号 / 排列与原文一致 */
@@ -4429,11 +4431,18 @@ tab:(el)=>setTab(el.dataset.v),
 mode:(el)=>{commitAllEdits();S.mode=el.dataset.v;runtime.chapterArmed=false;runtime.chapterSplit=null;
   if(S.mode==="delete"&&S.tab!=="delete"){S.tab="delete";renderNav()}
   else if(S.mode!=="delete"&&S.tab==="delete"){S.tab="import";renderNav()}
-  dragClearMarks();runtime.dragId=null;runtime.dragOverId=null;runtime.boxStart=null;
-  refresh(true);toast("已切换到"+({browse:"浏览",select:"多选",delete:"删除",edit:"编辑",drag:"拖拽排序",box:"加外框"}[S.mode])+"模式"+(S.mode==="drag"?"：按住行首 ⠿ 拖动，仅调整当前页可见行":(S.mode==="box"?"：点一行设起点、再点一行设终点":"")))},
+  dragClearMarks();runtime.dragId=null;runtime.dragOverId=null;runtime.boxStart=null;runtime.rangeStart=null;runtime.rangeBase=null;
+  refresh(true);toast("已切换到"+({browse:"浏览",select:"多选",range:"批量多选",delete:"删除",edit:"编辑",drag:"拖拽排序",box:"加外框"}[S.mode])+"模式"+(S.mode==="drag"?"：按住行首 ⠿ 拖动，仅调整当前页可见行":(S.mode==="box"?"：点一行设起点、再点一行设终点":(S.mode==="range"?"：点开头、点结尾，中间自动全选":""))))},
 rawMark:()=>rawBatch(S.selected,true),
 rawUnmark:()=>rawBatch(S.selected,false),
 rawClear:()=>rawBatch(V().map(x=>x.id),false),
+rawClearAll:()=>{
+  const hit=allItems().filter(it=>it.raw);
+  if(!hit.length){toast("没有需要取消的标记","err");return}
+  pushUndo("取消全部保留原格式");
+  hit.forEach(it=>it.raw=false);runtime.rangeStart=null;runtime.rangeBase=null;
+  refresh(true);toast("已取消 "+hit.length+" 行（含分页）","ok");
+},
 rawCatMark:()=>{const c=$("#rawCat");if(!c||!c.value){toast("请先选择分类","err");return}rawBatch(V().filter(x=>x.cat==="cat:"+c.value).map(x=>x.id),true)},
 rawCatUnmark:()=>{const c=$("#rawCat");if(!c||!c.value){toast("请先选择分类","err");return}rawBatch(V().filter(x=>x.cat==="cat:"+c.value).map(x=>x.id),false)},
 boxMode:()=>{commitAllEdits();S.mode=S.mode==="box"?"browse":"box";runtime.boxStart=null;if(S.tab==="delete"){S.tab="import";renderNav()}refresh(true)},
@@ -5239,6 +5248,7 @@ $("#logBody").addEventListener("click",e=>{
     if(!runtime.boxStart){runtime.boxStart=id;refresh();toast("起点已设，再点一行设终点","ok");return}
     const a=runtime.boxStart;runtime.boxStart=null;addBox(a,id);return
   }
+  if(S.mode==="range"&&!e.target.closest("[data-act]")){rangePick(id);return}
   if(S.mode==="drag"){return}
   if(S.mode==="delete"){
     pushUndoMerge("删除标记");
