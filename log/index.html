@@ -1759,7 +1759,16 @@ function parseByFormat(text,fmt,noFallback){
           else{const d=new Date(tstr.replace(/\//g,"-").replace(" ","T"));if(!isNaN(d.getTime()))ts=Math.floor(d.getTime()/1000)}
         }
         cur={n:nm,u:"",t:ts,m:msg};
-      }else if(cur){cur.m+="\n"+ln}
+      }else if(cur){
+        /* Word 里带标题样式 / 分割线的独立段落不能并进上一条：docFmt 是行级属性，
+           并进去后这一段就没法单独还原蓝色大字、居中与上方分割线。只在 .docx 解析出的
+           格式表里能认出来，普通文本导入不受影响。 */
+        const tf=DOCFMT_TEXT.get(normalizePastedText(ln));
+        if(tf&&(tf.divider||(tf._sz&&tf._sz>=26))){
+          out.push(mk(cur));cur=null;
+          const ti=mk({n:"",m:ln});ti.nickname="";out.push(ti);
+        }else cur.m+="\n"+ln;
+      }
       else if(ln.trim())pre.push(ln)
     }
     if(cur)out.push(mk(cur));
