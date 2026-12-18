@@ -801,6 +801,7 @@ function docxParaText(p){
    存成 CSS 值（供预览 / HTML / DOC）＋原始 twips（供 DOCX 精确还原），挂在 it.docFmt 上，
    随 clone() 进出拼接池、撤回快照、工程 JSON 与跨工程插入。 */
 const DOCFMT_TEXT=new Map();
+const DOCFMT_NAME_COLOR=new Map();   /* Word 原文文字色 → 人物色，autoAssignRoles 时应用 */
 function docxFmtAttr(el,n){return el?(el.getAttribute("w:"+n)||el.getAttribute(n)||""):""}
 function docxFmtNum(v){const n=Number(v);return isFinite(n)?n:0}
 function docxFmtTw(v){const n=docxFmtNum(v);return n?Math.round(n/15)+"px":""}   /* twips → px（1px=15twips） */
@@ -864,6 +865,14 @@ function docxParaFmt(p){
   return f;
 }
 /* 按规范化后的段落文本索引：解析后按 message / 名字＋正文 拼回查表，命中才挂 docFmt */
+/* Word 原文的文字色记下来，autoAssignRoles 时同步到人物色：
+   log 整理模式下名字（及跟随的正文）就用原色，不被调色板自动配色冲掉。
+   记录与 S.persons 解耦，避免解析后重置 persons 导致丢失。 */
+function applyDocNameColor(it,f){
+  const n=String((it&&it.nickname)||"");if(!n)return;
+  const c=f&&f._color;if(!c)return;
+  if(!DOCFMT_NAME_COLOR.has(n))DOCFMT_NAME_COLOR.set(n,"#"+c);   /* 黑色也算：前言区名字原文就是黑的 */
+}
 function attachDocFmt(items,text){
   if(!DOCFMT_TEXT.size)return items;
   const lines=String(text||"").split("\n").map(s=>normalizePastedText(s));
@@ -876,14 +885,18 @@ function attachDocFmt(items,text){
     [dn,n].forEach(nm=>{if(nm){cand.push(nm+"："+m,nm+": "+m,nm+":"+m,nm+"： "+m,nm+" "+m)}});
     m.split("\n").forEach(p=>{if(p)cand.push(p)});   /* named 解析器会把多行并进一条 */
     const keys=cand.map(normalizePastedText).filter(Boolean);
+    /* named 解析器会剥掉「1. / （一）」这类行首编号；剥掉编号后相同也算命中，
+       但只允许很短的前缀差，避免短文本误命中到别的行 */
+    const stripNum=s=>s.replace(/^\s*(?:\d+[.、)）]|[(（][一二三四五六七八九十\d]+[)）])\s*/,"");
+    const matchLine=l=>keys.includes(l)||keys.some(k=>k.length>=4&&(stripNum(l)===k||(l.endsWith(k)&&l.length-k.length<=6)));
     /* 先按原文行顺序对齐：解析器拆名字 / 合并行后，顺序比全文查表可靠，命中率也高 */
     for(let j=cur;j<lines.length;j++){
       const l=lines[j];if(!l)continue;
       const f=DOCFMT_TEXT.get(l);
-      if(f&&keys.includes(l)){it.docFmt=clone(f);cur=j+1;return}
+      if(f&&matchLine(l)){it.docFmt=clone(f);applyDocNameColor(it,f);cur=j+1;return}
     }
     /* 兜底：全局查表（重复文本 / 顺序错乱时仍尽量挂上） */
-    for(const k of keys){if(DOCFMT_TEXT.has(k)){it.docFmt=clone(DOCFMT_TEXT.get(k));return}}
+    for(const k of keys){if(DOCFMT_TEXT.has(k)){const f=DOCFMT_TEXT.get(k);it.docFmt=clone(f);applyDocNameColor(it,f);return}}
   });
   return items;
 }
@@ -1236,8 +1249,12 @@ function autoAssignRoles(items){
     if(!S.persons[it.nickname].role) S.persons[it.nickname].role = (sorted[0]===it.nickname?"kp":"pl");
     it.role=S.persons[it.nickname].role;
   });
-  // 自动配色
-  sorted.forEach((n,i)=>{if(!S.persons[n].color)S.persons[n].color=PALETTE[i%PALETTE.length]});
+  // 自动配色：.docx 导入时优先用 Word 原文的文字色，用户手动改过的颜色不动
+  sorted.forEach((n,i)=>{
+    const p=S.persons[n],want=DOCFMT_NAME_COLOR.get(n);
+    if(want&&(!p.color||PALETTE.includes(String(p.color).toLowerCase())))p.color=want;
+    if(!p.color)p.color=PALETTE[i%PALETTE.length];
+  });
 }
 function sybilId(u){
   const m=String(u||"").match(/^https?:\/\/merge\.sybildice\.top\/v\/([A-Za-z0-9_-]+)/i)
@@ -2066,6 +2083,7 @@ function renderToolbar(){
   $("#toolbar").innerHTML=
     '<div class="seg">'+modes.map(([v,l])=>'<button class="'+(S.mode===v?"on":"")+'" data-act="mode" data-v="'+v+'">'+l+'</button>').join("")+'</div>'+
     '<span class="hint" style="white-space:nowrap">模式：'+({browse:"点选文字可局部排版",select:"点击行可批量选择",range:"点一行设开头、再点一行设结尾，中间自动全选；可跨页、可连续框多段",delete:"点击行标记待删除",edit:"可直接修改正文（Enter 换行）",drag:"按住行首手柄拖动，放到目标行上/下半区决定插到前面还是后面",box:"点一行设起点、再点一行设终点"}[S.mode])+'</span>'+
+    ((S.mode==="select"||S.mode==="range")&&S.selected.length?'<button class="btn sm" data-act="selClear">清空已选（'+S.selected.length+'）</button>':'')+
     '<div class="sp"></div>'+
     '<select data-chg="pageSize">'+[100,200,300,500,1000].map(n=>'<option value="'+n+'" '+(S.pageSize===n?"selected":"")+'>每页 '+n+' 条</option>').join("")+'</select>'+
     '<input type="text" id="quickFind" placeholder="快速定位文字…" data-chg="quickFind">'+
@@ -3040,6 +3058,7 @@ function rawPanelHtml(){return '<div class="sec"><div class="sec-t">保留原格
   '<div class="hint" style="margin:0 0 8px">选中的行不再按对话行渲染，名字与正文拼回一整段；从 .docx 上传的行会连带还原原文的字体大小与排列。「选中行 → 恢复」或「取消全部」可把选中的行变回 log 整理格式。</div>'+
   '<div class="grid2"><button class="btn primary" data-act="rawMark">选中行 → 保留原格式</button>'+
     '<button class="btn" data-act="rawUnmark">选中行 → 恢复</button></div>'+
+  '<button class="btn block" data-act="selClear" style="margin-top:8px">清空已选（'+S.selected.length+' 行）</button>'+
   '<div class="grid2" style="margin-top:8px"><button class="btn danger" data-act="rawClear">取消当前页全部</button>'+
     '<button class="btn danger" data-act="rawClearAll">取消全部（含分页）</button></div></div>'+
   '<div class="sec"><div class="sec-t">按分类整批</div>'+
