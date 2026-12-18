@@ -864,17 +864,26 @@ function docxParaFmt(p){
   return f;
 }
 /* 按规范化后的段落文本索引：解析后按 message / 名字＋正文 拼回查表，命中才挂 docFmt */
-function attachDocFmt(items){
+function attachDocFmt(items,text){
   if(!DOCFMT_TEXT.size)return items;
+  const lines=String(text||"").split("\n").map(s=>normalizePastedText(s));
+  let cur=0;
   (items||[]).forEach(it=>{
     if(it.docFmt)return;
     const m=String(it.message||""),n=String(it.nickname||"");
     const dn=typeof displayNameOf==="function"?String(displayNameOf(it)||""):"";
-    const cand=[m,dn?(dn+"："+m):"",dn?(dn+": "+m):"",n?(n+"："+m):"",n?(n+": "+m):"",n?(n+" "+m):""];
-    for(const c of cand){
-      const k=normalizePastedText(c);
-      if(k&&DOCFMT_TEXT.has(k)){it.docFmt=clone(DOCFMT_TEXT.get(k));return}
+    const cand=[m];
+    [dn,n].forEach(nm=>{if(nm){cand.push(nm+"："+m,nm+": "+m,nm+":"+m,nm+"： "+m,nm+" "+m)}});
+    m.split("\n").forEach(p=>{if(p)cand.push(p)});   /* named 解析器会把多行并进一条 */
+    const keys=cand.map(normalizePastedText).filter(Boolean);
+    /* 先按原文行顺序对齐：解析器拆名字 / 合并行后，顺序比全文查表可靠，命中率也高 */
+    for(let j=cur;j<lines.length;j++){
+      const l=lines[j];if(!l)continue;
+      const f=DOCFMT_TEXT.get(l);
+      if(f&&keys.includes(l)){it.docFmt=clone(f);cur=j+1;return}
     }
+    /* 兜底：全局查表（重复文本 / 顺序错乱时仍尽量挂上） */
+    for(const k of keys){if(DOCFMT_TEXT.has(k)){it.docFmt=clone(DOCFMT_TEXT.get(k));return}}
   });
   return items;
 }
@@ -1500,7 +1509,7 @@ function parseWithReport(text,fmt){
     const items=parseByFormat(text,fmt);
     r={items,fmt,fallback:false,score:parseQuality(items,text)};
   }
-  attachDocFmt(r.items);      /* .docx 上传带来的 Word 原格式按行挂回去 */
+  attachDocFmt(r.items,text);      /* .docx 上传带来的 Word 原格式按原文行顺序挂回去 */
   return r;
 }
 function fmtLabel(v){const f=IMPORT_FORMATS.find(x=>x[0]===v);return f?f[1]:(v==="plain"?"纯文本（每行一条）":v||"未知")}
@@ -1510,8 +1519,8 @@ function parseByFormat(text,fmt,noFallback){
   const out=[];
   if(fmt==="auto")return parseAutoBest(t).items;
   /* Word 原样：.docx 上传专用。一个 Word 段落 = 一行，不拆名字、不合并行、
-     不留占位人名，docFmt 100% 命中但先只存着；默认仍是 log 整理格式，
-     由用户手动标记「保留原格式」后才按 Word 原格式渲染 / 导出。 */
+     不留占位人名，docFmt 100% 命中但只存着；默认就是 log 整理模式，
+     用户手动标记「保留原格式」后才按 Word 原格式渲染 / 导出。 */
   if(fmt==="docxraw"){
     for(const ln of t.split("\n")){
       if(!ln.trim())continue;
@@ -2821,7 +2830,7 @@ import:()=>'<h3>导入 Log</h3><p class="sub">支持直接加载染色器链接�
   '<button class="btn" data-act="pickFile">上传文件</button><input type="file" id="fileInput" accept=".txt,.json,.log,.md,.html,.htm,.doc,.docx,.mht,.mhtml" multiple></div>'+
   '<div class="sw"><label>上传文件放进拼接池<small>关掉才按「导入方式」合并成一个 log</small></label><div class="tg '+(S.fileToPool?"on":"")+'" data-act="fileToPool"></div></div>'+
   (S.docs.length?'<div class="row" style="margin-top:6px"><button class="btn sm primary grow" data-act="tab" data-v="merge">去「拼接 Log」查看 / 排序（'+S.docs.length+' 篇）</button></div>':'')+
-  '<div class="hint" style="margin-top:6px">上传的文件<b>默认各自成为一篇加入拼接池</b>，按时间排序，远的在前。关掉下方开关才按「导入方式」合并。<br>Word .docx 在「自动识别」下按<b>Word 原样</b>导入：每段一行，原字号 / 排列 / 颜色先存着；默认仍是 log 整理格式，手动标记「保留原格式」后才按 Word 原格式显示。想直接拆成对话行请手动选别的识别格式。纯二进制 .doc 请先在 Word 里另存为 .docx 或 .txt。</div></div>'+
+  '<div class="hint" style="margin-top:6px">上传的文件<b>默认各自成为一篇加入拼接池</b>，按时间排序，远的在前。关掉下方开关才按「导入方式」合并。<br>Word .docx 按正常 log 格式识别，默认就是 log 整理模式（人物 / PL / KP 正常归类）；原字号 / 排列 / 颜色同时存着，用「批量多选」框一段后点「选中行 → 保留原格式」才按 Word 原格式显示。想逐段原样导入可手动选识别格式「Word 原样」。纯二进制 .doc 请先在 Word 里另存为 .docx 或 .txt。</div></div>'+
   '<div class="sec"><div class="sec-t">当前</div><div class="hint">当前稿 '+S.items.length+' 条 · 拼接池 '+S.docs.length+' 篇</div></div>'+
   rawPanelHtml(),
 
@@ -3028,7 +3037,7 @@ export:()=>'<h3>保存 / 导出</h3><p class="sub">改动自动存到浏览器�
 };
 PANELS.chapter=()=>'<h3>章节设置</h3><p class="sub">在这里管理章节目录、分节，以及设置导出目录样式。</p>'+chapterPanelHtml();
 function rawPanelHtml(){return '<div class="sec"><div class="sec-t">保留原格式（'+V().filter(it=>it.raw).length+' 行）</div>'+
-  '<div class="hint" style="margin:0 0 8px">选中的行不再按对话行渲染，名字与正文拼回一整段；从 .docx 上传的行标记后会连带还原原文的字体大小与排列。</div>'+
+  '<div class="hint" style="margin:0 0 8px">选中的行不再按对话行渲染，名字与正文拼回一整段；从 .docx 上传的行会连带还原原文的字体大小与排列。「选中行 → 恢复」或「取消全部」可把选中的行变回 log 整理格式。</div>'+
   '<div class="grid2"><button class="btn primary" data-act="rawMark">选中行 → 保留原格式</button>'+
     '<button class="btn" data-act="rawUnmark">选中行 → 恢复</button></div>'+
   '<div class="grid2" style="margin-top:8px"><button class="btn danger" data-act="rawClear">取消当前页全部</button>'+
@@ -5112,8 +5121,7 @@ document.addEventListener("change",e=>{
           if(txt==null)return {name:file.name,txt:"",items:[],fmt:"读取失败",bad:true,n:0,file,
             note:err?String((err&&err.message)||err):"",key:timeKeyOf([],file.lastModified,Date.now())};
           let r={items:[],fmt:"解析异常",fallback:true};
-          const useRaw=/\.docx$/i.test(file.name)&&(S.importFormat==="auto"||S.importFormat==="docxraw");
-          try{r=parseWithReport(txt,useRaw?"docxraw":S.importFormat)}catch(ex){r={items:[],fmt:String((ex&&ex.message)||ex),fallback:true}}
+          try{r=parseWithReport(txt,S.importFormat)}catch(ex){r={items:[],fmt:String((ex&&ex.message)||ex),fallback:true}}
           const items=r.items||[];
           return {name:file.name,txt,items,fmt:r.fmt,bad:!!r.fallback||!items.length,n:items.length,file,
             key:timeKeyOf(items,file.lastModified,Date.now())};
@@ -5159,8 +5167,7 @@ document.addEventListener("change",e=>{
         const parsed=list.map(({file,txt})=>{
           const nm=file.name.replace(/\.[^.]+$/,"")||file.name;
           if(txt==null)return {nm,items:[],bad:true,key:timeKeyOf([],file.lastModified,Date.now())};
-          let r;const useRaw=/\.docx$/i.test(file.name)&&(S.importFormat==="auto"||S.importFormat==="docxraw");
-          try{r=parseWithReport(txt,useRaw?"docxraw":S.importFormat)}catch(e){r={items:[],fallback:true}}
+          let r;try{r=parseWithReport(txt,S.importFormat)}catch(e){r={items:[],fallback:true}}
           const items=(r.items&&r.items.length)?r.items:[];
           return {nm,items,bad:!items.length||!!r.fallback,key:timeKeyOf(items,file.lastModified,Date.now())};
         });
